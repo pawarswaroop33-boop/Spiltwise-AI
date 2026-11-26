@@ -1,0 +1,6 @@
+{
+  "name": "SplitFair AI - Group Expense & Dispute Resolver",
+  "description": "Autonomous, privacy-first group trip and flatmate expense dispute resolver with local PII redactor, AI parsing agent, and O(N log N) graph settlement engine.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
