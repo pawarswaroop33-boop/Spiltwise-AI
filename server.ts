@@ -10,53 +10,104 @@ import parseExpensesHandler, {
   GEMINI_MODEL,
   isGeminiKeyConfigured,
 } from './api/parse-expenses.ts';
+import { createRateLimiter, extractClientKey } from './api/rateLimiter.ts';
 
 dotenv.config();
 
-const app = express();
 const PORT = parseInt(process.env.PORT || '3000', 10);
 
-// Strict JSON body limit to defend against oversized payload DoS
-app.use(express.json({ limit: '256kb' }));
+const apiRateLimiter = createRateLimiter({
+  windowMs: 60_000,
+  maxRequests: 30,
+  maxBuckets: 2000,
+});
+
+const SERVER_CSP = [
+  "default-src 'self'",
+  "script-src 'self' 'unsafe-inline'",
+  "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
+  "font-src 'self' https://fonts.gstatic.com data:",
+  "img-src 'self' data: https:",
+  "connect-src 'self' https:",
+  "base-uri 'self'",
+  "form-action 'self'",
+].join('; ') + ';';
 
 /**
- * Applies HTTP security headers across all responses.
+ * Applies HTTP security headers across all Express responses.
  */
-app.use((_req: Request, res: Response, next: NextFunction) => {
+function securityHeadersMiddleware(
+  _req: Request,
+  res: Response,
+  next: NextFunction
+): void {
+  res.setHeader('Content-Security-Policy', SERVER_CSP);
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
-  res.setHeader(
-    'Permissions-Policy',
-    'camera=(), microphone=(), geolocation=(), payment=(self)'
-  );
+  res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=(), payment=(self)');
+  res.setHeader('X-DNS-Prefetch-Control', 'off');
+  res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
   next();
-});
+}
 
 /**
- * Health check route reporting service availability without exposing secrets.
+ * Enforces bounded per-IP sliding-window rate limiting on AI parsing endpoints.
  */
-app.get('/api/health', (_req: Request, res: Response) => {
-  res.json({
-    status: 'healthy',
-    service: 'SplitFair AI Engine',
-    geminiConfigured: isGeminiKeyConfigured(),
-    model: GEMINI_MODEL,
-    timestamp: new Date().toISOString(),
+function parseRateLimitMiddleware(
+  req: Request,
+  res: Response,
+  next: NextFunction
+): void {
+  const decision = apiRateLimiter.check(extractClientKey(req));
+  res.setHeader('X-RateLimit-Remaining', String(decision.remaining));
+
+  if (!decision.allowed) {
+    res.setHeader('Retry-After', String(decision.retryAfterSeconds));
+    res.status(429).json({
+      error: 'Too many requests. Please wait before submitting another bill.',
+      retryAfterSeconds: decision.retryAfterSeconds,
+    });
+    return;
+  }
+
+  next();
+}
+
+/**
+ * Constructs and configures the Express application instance without binding a port.
+ *
+ * @returns Configured Express application
+ */
+export function createApp(): express.Express {
+  const app = express();
+  app.disable('x-powered-by');
+  app.use(express.json({ limit: '256kb' }));
+  app.use(securityHeadersMiddleware);
+
+  app.get('/api/health', (_req: Request, res: Response) => {
+    res.json({
+      status: 'healthy',
+      service: 'SplitFair AI Engine',
+      geminiConfigured: isGeminiKeyConfigured(),
+      model: GEMINI_MODEL,
+      timestamp: new Date().toISOString(),
+    });
   });
-});
 
-/**
- * Server-side autonomous expense and rule extraction endpoint.
- */
-app.post('/api/parse-expenses', (req: Request, res: Response) => {
-  void parseExpensesHandler(req, res);
-});
+  app.post('/api/parse-expenses', parseRateLimitMiddleware, (req: Request, res: Response) => {
+    void parseExpensesHandler(req, res);
+  });
+
+  return app;
+}
 
 /**
  * Initializes the full-stack HTTP server on port 3000.
  * Mounts Vite dev middleware in development and serves the built SPA in production.
  */
 async function startServer(): Promise<void> {
+  const app = createApp();
+
   if (process.env.NODE_ENV === 'production') {
     app.use(express.static('dist'));
     app.get('*', (_req: Request, res: Response) => {
@@ -75,4 +126,6 @@ async function startServer(): Promise<void> {
   });
 }
 
-void startServer();
+if (process.env.VITEST !== 'true') {
+  void startServer();
+}

@@ -3,44 +3,18 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useEffect, useState, useCallback, useMemo, useRef } from 'react';
+import React from 'react';
 import { FileSpreadsheet, Download } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { ErrorBoundary } from './components/ErrorBoundary.tsx';
-import { Header, WorkspaceTab } from './components/Header.tsx';
+import { Header } from './components/Header.tsx';
 import { ExpenseInputPanel } from './components/ExpenseInputPanel.tsx';
 import { TransferDistributionCard } from './components/TransferDistributionCard.tsx';
 import { ExpenseManagerTable } from './components/ExpenseManagerTable.tsx';
 import { PersonAuditLedger } from './components/PersonAuditLedger.tsx';
-import { NewTripModal, NewEventTripData } from './components/NewTripModal.tsx';
-import { SAMPLE_SCENARIOS, SampleScenario } from './data/sampleScenarios.ts';
-import { runAutonomousPipeline } from './services/expenseAgent.ts';
-import { simplifySettlementGraph } from './utils/settlementGraph.ts';
-import {
-  ExpenseItem,
-  ParsedExpenseGroup,
-  PiiRedactionResult,
-  SettlementResult,
-} from './types/expense.ts';
-
-/**
- * Triggers a memory-safe file download using Blob URLs and immediately revokes the object URL.
- *
- * @param content File payload string
- * @param mimeType MIME content type
- * @param filename Suggested download filename
- */
-function downloadBlobFile(content: string, mimeType: string, filename: string): void {
-  const blob = new Blob([content], { type: mimeType });
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = filename;
-  document.body.appendChild(link);
-  link.click();
-  document.body.removeChild(link);
-  setTimeout(() => URL.revokeObjectURL(url), 100);
-}
+import { NewTripModal } from './components/NewTripModal.tsx';
+import { SAMPLE_SCENARIOS } from './data/sampleScenarios.ts';
+import { useExpenseWorkspace } from './hooks/useExpenseWorkspace.ts';
 
 /**
  * Main interactive SplitFair AI workspace coordinating expense ingestion,
@@ -49,280 +23,33 @@ function downloadBlobFile(content: string, mimeType: string, filename: string): 
  * @returns Rendered application shell
  */
 function SplitFairWorkspace(): React.ReactElement {
-  const [activeScenarioId, setActiveScenarioId] = useState<string | null>('goa-trip');
-  const [rawInput, setRawInput] = useState<string>(SAMPLE_SCENARIOS[0].rawText);
-  const [isProcessing, setIsProcessing] = useState<boolean>(false);
-  const [activeTab, setActiveTabState] = useState<WorkspaceTab>('distribution');
-  const [historyStack, setHistoryStack] = useState<WorkspaceTab[]>(['distribution']);
-  const [isNewTripModalOpen, setIsNewTripModalOpen] = useState<boolean>(false);
-  const [exportNotice, setExportNotice] = useState<string | null>(null);
-
-  const [piiResult, setPiiResult] = useState<PiiRedactionResult | null>(null);
-  const [parsedGroup, setParsedGroup] = useState<ParsedExpenseGroup | null>(null);
-  const [settlementResult, setSettlementResult] = useState<SettlementResult | null>(null);
-  const [participantUPIs, setParticipantUPIs] = useState<Record<string, string>>({});
-
-  const hasMountedRef = useRef<boolean>(false);
-  const touchStartRef = useRef<{ x: number; y: number } | null>(null);
-  const exportTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-
-  // Clean up export notification timeout on unmount
-  useEffect(() => {
-    return () => {
-      if (exportTimerRef.current) {
-        clearTimeout(exportTimerRef.current);
-      }
-    };
-  }, []);
-
-  /**
-   * Navigates to a workspace tab while pushing state onto both local and browser history.
-   */
-  const navigateToTab = useCallback((tab: WorkspaceTab): void => {
-    setActiveTabState((current) => {
-      if (current !== tab) {
-        setHistoryStack((prev) => [...prev, tab]);
-        try {
-          window.history.pushState({ tab, modal: false }, '', `#${tab}`);
-        } catch (_e) {
-          // Ignore when running inside a restricted history sandbox
-        }
-      }
-      return tab;
-    });
-  }, []);
-
-  /**
-   * Navigates back to the previous tab or closes an open modal.
-   */
-  const handleGoBack = useCallback((): void => {
-    if (isNewTripModalOpen) {
-      setIsNewTripModalOpen(false);
-      return;
-    }
-
-    if (historyStack.length > 1) {
-      setHistoryStack((prev) => {
-        const next = [...prev];
-        next.pop();
-        const target = next[next.length - 1];
-        setActiveTabState(target);
-        try {
-          window.history.replaceState({ tab: target, modal: false }, '', `#${target}`);
-        } catch (_e) {
-          // Ignore when sandboxed
-        }
-        return next;
-      });
-    }
-  }, [isNewTripModalOpen, historyStack.length]);
-
-  // Listen for browser back/forward navigation events
-  useEffect(() => {
-    const handlePopState = (e: PopStateEvent): void => {
-      if (isNewTripModalOpen) {
-        setIsNewTripModalOpen(false);
-        return;
-      }
-      const state = e.state as { tab?: WorkspaceTab } | null;
-      if (state && state.tab) {
-        setActiveTabState(state.tab);
-      } else {
-        handleGoBack();
-      }
-    };
-
-    window.addEventListener('popstate', handlePopState);
-    return () => window.removeEventListener('popstate', handlePopState);
-  }, [handleGoBack, isNewTripModalOpen]);
-
-  /**
-   * Executes the 4-stage autonomous expense parsing and settlement pipeline.
-   */
-  const executePipeline = useCallback(async (inputText: string): Promise<void> => {
-    if (!inputText.trim()) return;
-
-    setIsProcessing(true);
-    try {
-      const result = await runAutonomousPipeline(inputText);
-      setPiiResult(result.piiResult);
-      setParsedGroup(result.parsedGroup);
-      setSettlementResult(result.settlementResult);
-      setParticipantUPIs(result.participantUPIs);
-    } finally {
-      setIsProcessing(false);
-    }
-  }, []);
-
-  // Auto-run initial benchmark scenario once on mount
-  useEffect(() => {
-    if (!hasMountedRef.current) {
-      hasMountedRef.current = true;
-      void executePipeline(SAMPLE_SCENARIOS[0].rawText);
-    }
-  }, [executePipeline]);
-
-  const handleSelectScenario = useCallback(
-    (scenario: SampleScenario): void => {
-      setActiveScenarioId(scenario.id);
-      setRawInput(scenario.rawText);
-      void executePipeline(scenario.rawText);
-      navigateToTab('distribution');
-    },
-    [executePipeline, navigateToTab]
-  );
-
-  const handleRunPipeline = useCallback((): void => {
-    void executePipeline(rawInput);
-    navigateToTab('distribution');
-  }, [executePipeline, rawInput, navigateToTab]);
-
-  const handleCreateNewTrip = useCallback(
-    (data: NewEventTripData): void => {
-      setActiveScenarioId(null);
-      const newGroup: ParsedExpenseGroup = {
-        title: data.title,
-        currency: 'INR',
-        participants: data.members,
-        expenses: [],
-        anomalies: [],
-        engineMode: 'local_fallback',
-        parsedAt: new Date().toISOString(),
-        parsingLatencyMs: 1,
-      };
-
-      setParsedGroup(newGroup);
-      setPiiResult(null);
-      setParticipantUPIs({});
-
-      const initialSettlement = simplifySettlementGraph([], data.members, {});
-      setSettlementResult(initialSettlement);
-
-      if (data.initialNotes && data.initialNotes.trim()) {
-        setRawInput(data.initialNotes);
-        void executePipeline(data.initialNotes);
-        navigateToTab('distribution');
-      } else {
-        setRawInput('');
-        navigateToTab('manage');
-      }
-    },
-    [executePipeline, navigateToTab]
-  );
-
-  const handleUpdateExpenses = useCallback(
-    (updatedExpenses: ExpenseItem[]): void => {
-      if (!parsedGroup) return;
-
-      const newGroup: ParsedExpenseGroup = {
-        ...parsedGroup,
-        expenses: updatedExpenses,
-      };
-      setParsedGroup(newGroup);
-
-      const newSettlement = simplifySettlementGraph(
-        updatedExpenses,
-        parsedGroup.participants,
-        participantUPIs
-      );
-      setSettlementResult(newSettlement);
-    },
-    [parsedGroup, participantUPIs]
-  );
-
-  const showExportToast = useCallback((message: string): void => {
-    setExportNotice(message);
-    if (exportTimerRef.current) {
-      clearTimeout(exportTimerRef.current);
-    }
-    exportTimerRef.current = setTimeout(() => setExportNotice(null), 2500);
-  }, []);
-
-  const handleExportCSV = useCallback((): void => {
-    if (!settlementResult || !parsedGroup) return;
-
-    const escapeCsv = (val: string): string => `"${val.replace(/"/g, '""')}"`;
-    const rows: string[] = ['Description,Category,Amount (INR),Paid By,Split Between'];
-
-    parsedGroup.expenses.forEach((e) => {
-      rows.push(
-        `${escapeCsv(e.description)},${escapeCsv(e.category)},${e.amount.toFixed(2)},${escapeCsv(e.paidBy)},${escapeCsv(e.splitBetween.join(', '))}`
-      );
-    });
-
-    rows.push('');
-    rows.push('Settlement Transfer,From,To,Amount (INR),UPI Link');
-    settlementResult.transfers.forEach((tx) => {
-      rows.push(
-        `${escapeCsv(`${tx.from} to ${tx.to}`)},${escapeCsv(tx.from)},${escapeCsv(tx.to)},${tx.amount.toFixed(2)},${escapeCsv(tx.upiLink || '')}`
-      );
-    });
-
-    const slug = parsedGroup.title.toLowerCase().replace(/[^a-z0-9]+/g, '-');
-    downloadBlobFile(rows.join('\n'), 'text/csv;charset=utf-8;', `splitfair-${slug}-audit.csv`);
-    showExportToast('CSV report exported');
-  }, [parsedGroup, settlementResult, showExportToast]);
-
-  const handleExportJSON = useCallback((): void => {
-    if (!settlementResult || !parsedGroup) return;
-
-    const payload = {
-      title: parsedGroup.title,
-      currency: parsedGroup.currency,
-      totalCost: settlementResult.totalTripCost,
-      participants: parsedGroup.participants,
-      expenses: parsedGroup.expenses,
-      transfers: settlementResult.transfers,
-      balances: settlementResult.balances,
-    };
-
-    const slug = parsedGroup.title.toLowerCase().replace(/[^a-z0-9]+/g, '-');
-    downloadBlobFile(
-      JSON.stringify(payload, null, 2),
-      'application/json;charset=utf-8;',
-      `splitfair-${slug}.json`
-    );
-    showExportToast('JSON report exported');
-  }, [parsedGroup, settlementResult, showExportToast]);
-
-  // Touch swipe navigation across tabs
-  const handleTouchStart = useCallback((e: React.TouchEvent): void => {
-    touchStartRef.current = {
-      x: e.touches[0].clientX,
-      y: e.touches[0].clientY,
-    };
-  }, []);
-
-  const handleTouchEnd = useCallback(
-    (e: React.TouchEvent): void => {
-      if (!touchStartRef.current) return;
-      const diffX = e.changedTouches[0].clientX - touchStartRef.current.x;
-      const diffY = e.changedTouches[0].clientY - touchStartRef.current.y;
-      touchStartRef.current = null;
-
-      if (Math.abs(diffX) > 65 && Math.abs(diffX) > Math.abs(diffY) * 1.5) {
-        if (diffX < 0) {
-          if (activeTab === 'distribution') navigateToTab('manage');
-          else if (activeTab === 'manage') navigateToTab('input');
-        } else {
-          if (activeTab === 'input') navigateToTab('manage');
-          else if (activeTab === 'manage') navigateToTab('distribution');
-          else if (historyStack.length > 1) handleGoBack();
-        }
-      }
-    },
-    [activeTab, handleGoBack, historyStack.length, navigateToTab]
-  );
-
-  const hasActiveParticipants = useMemo(
-    () => Boolean(parsedGroup && parsedGroup.participants.length > 0),
-    [parsedGroup]
-  );
-
-  const memberSummaryLine = useMemo(() => {
-    if (!parsedGroup) return '';
-    return `${parsedGroup.participants.length} members: ${parsedGroup.participants.join(', ')}`;
-  }, [parsedGroup]);
+  const {
+    activeScenarioId,
+    rawInput,
+    setRawInput,
+    isProcessing,
+    activeTab,
+    canGoBack,
+    isNewTripModalOpen,
+    setIsNewTripModalOpen,
+    exportNotice,
+    piiResult,
+    parsedGroup,
+    settlementResult,
+    participantUPIs,
+    hasActiveParticipants,
+    memberSummaryLine,
+    navigateToTab,
+    handleGoBack,
+    handleSelectScenario,
+    handleRunPipeline,
+    handleCreateNewTrip,
+    handleUpdateExpenses,
+    handleExportCSV,
+    handleExportJSON,
+    handleTouchStart,
+    handleTouchEnd,
+  } = useExpenseWorkspace();
 
   return (
     <div
@@ -365,7 +92,7 @@ function SplitFairWorkspace(): React.ReactElement {
       {/* Semantic Header & Navigation Landmark */}
       <Header
         onOpenNewTripModal={() => setIsNewTripModalOpen(true)}
-        canGoBack={historyStack.length > 1}
+        canGoBack={canGoBack}
         onGoBack={handleGoBack}
         isProcessing={isProcessing}
         activeTab={activeTab}

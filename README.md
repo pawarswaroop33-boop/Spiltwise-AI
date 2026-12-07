@@ -91,7 +91,7 @@ Let $E$ be the number of expenses and $N$ be the number of unique participants.
 1. **Integer-Paise Invariant**: Every expense amount $a_e$ is converted to integer paise $P_e = \text{round}(a_e \times 100)$. When split among $k$ consumers, each receives $q = \lfloor P_e / k \rfloor$ paise, and the remainder $r = P_e \bmod k$ distributes $+1$ paisa to each of the first $r$ consumers. Hence:
    $$\sum_{i=1}^{k} \text{share}_i = kq + r = P_e \implies \sum_{p=1}^{N} \text{paid}_p = \sum_{p=1}^{N} \text{fairShare}_p \implies \sum_{p=1}^{N} \text{net}_p = 0.$$
 2. **Upper Bound on Transfers**: Partition non-zero net balances into creditors $C$ ($\text{net}_i > 0$) and debtors $D$ ($\text{net}_j < 0$). Each greedy iteration settles $s = \min(c_{\max}, |d_{\max}|)$ paise between the largest creditor and largest debtor, strictly eliminating at least one participant from $C \cup D$. Since $|C| + |D| \le N$ and the final step clears both remaining accounts simultaneously, at most $N - 1$ transfers are produced.
-3. **Complexity**: `Map<string, number>` accumulation runs in $O(E \cdot K)$ where $K \le N$. At most $N - 1$ greedy matching steps operate over $|C|, |D| \le N$, yielding $O(N \log N)$ settlement efficiency with $O(N)$ auxiliary space.
+3. **Complexity**: `Map<string, number>` accumulation runs in $O(E \cdot K)$ where $K \le N$. Greedy creditor/debtor matching uses dual `BinaryMaxHeap` priority queues ($O(\log N)$ per `push`/`pop`), guaranteeing true $O(N \log N)$ settlement efficiency with $O(N)$ auxiliary space.
 
 ---
 
@@ -99,20 +99,25 @@ Let $E$ be the number of expenses and $N$ be the number of unique participants.
 
 ```text
 ├── api/
-│   └── parse-expenses.ts        # Server-isolated Gemini endpoint (<= 8000 chars, strict schema)
-├── server.ts                    # Express + Vite full-stack server with HTTP security headers
+│   ├── parse-expenses.ts        # Server-isolated Gemini endpoint (<= 8000 chars, strict schema)
+│   └── rateLimiter.ts           # Bounded sliding-window per-IP rate limiter (zero memory leak)
+├── server.ts                    # Express + Vite server with CSP, security headers & rate limiting
 ├── src/
 │   ├── types/
 │   │   └── expense.ts           # Strict TS interfaces (ExpenseItem, PersonAudit, PiiRedactionResult...)
+│   ├── hooks/
+│   │   ├── useExpenseWorkspace.ts # Workspace orchestration, history/swipe nav & pipeline state
+│   │   └── useFocusTrap.ts      # WCAG 2.1 AA modal focus trap, Escape & focus restoration
 │   ├── utils/
 │   │   ├── piiSanitizer.ts      # Stage 1 PII masker (UPI, +91, email, 12-digit UTR) + stripHtmlTags
-│   │   ├── settlementGraph.ts   # Stage 3 Integer-paise O(N log N) Minimum-Cash-Flow solver
-│   │   └── localFallbackParser.ts # Deterministic offline rule & exclusion parser
+│   │   ├── settlementGraph.ts   # Stage 3 Integer-paise BinaryMaxHeap O(N log N) cash-flow solver
+│   │   ├── localFallbackParser.ts # Deterministic offline rule & exclusion parser
+│   │   └── exportLedger.ts      # CSV (formula-injection protected) & JSON report exporters
 │   ├── services/
 │   │   └── expenseAgent.ts      # Autonomous client orchestrator (AbortController + verification)
 │   ├── components/
 │   │   ├── Header.tsx           # Semantic header/nav, back history, spring tab switcher
-│   │   ├── PrivacyShieldBanner.tsx # aria-live="polite" local PII protection indicator
+│   │   ├── PrivacyShieldBanner.tsx # aria-live="polite" local PII protection indicator & modal
 │   │   ├── ExpenseInputPanel.tsx # Accessible paste/import console with 8000-char guard
 │   │   ├── TransferDistributionCard.tsx # Who-Pays-Whom cards, safe UPI links, QR modal
 │   │   ├── ExpenseManagerTable.tsx # Inline bill manager, debounced search, Split Bill CTA
@@ -121,12 +126,14 @@ Let $E$ be the number of expenses and $N$ be the number of unique participants.
 │   │   └── ErrorBoundary.tsx    # Fault-tolerant React error boundary
 │   ├── data/
 │   │   └── sampleScenarios.ts   # Benchmark scenarios (Goa Trip, Pune Flatmates, College Fest)
-│   └── App.tsx                  # Top-level container with landmarks, useMemo/useCallback
+│   └── App.tsx                  # Clean top-level container with semantic landmarks
 ├── tests/
 │   ├── piiSanitizer.test.ts     # UPI, phone, email, UTR, XSS & restoration unit tests
 │   ├── settlementGraph.test.ts  # Cyclic debts, paise precision, anomalies & WhatsApp summary tests
-│   └── expenseAgent.test.ts     # Offline rules, schema validation, zero-leak fetch & timeout tests
-├── SECURITY.md                  # Threat model & CSP policy
+│   ├── expenseAgent.test.ts     # Offline rules, schema validation, zero-leak fetch & timeout tests
+│   ├── apiParseExpenses.test.ts # API handler validation, rate limiter, CSV injection & 500-user scale tests
+│   └── uiAccessibility.test.tsx # React DOM, focus-trap keyboard nav & axe-core WCAG 2.1 AA tests
+├── SECURITY.md                  # Threat model, rate limiting & CSP policy
 ├── vercel.json                  # Production HTTP security headers
 └── .env.example                 # Safe environment variable template
 ```

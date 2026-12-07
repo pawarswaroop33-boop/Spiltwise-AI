@@ -3,9 +3,10 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useEffect, useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { X, Plus, ArrowLeft } from 'lucide-react';
 import { motion } from 'motion/react';
+import { useFocusTrap } from '../hooks/useFocusTrap.ts';
 
 /**
  * Payload emitted when creating a new custom event or trip group.
@@ -53,17 +54,9 @@ export const NewTripModal: React.FC<NewTripModalProps> = ({
   const [members, setMembers] = useState<string[]>([]);
   const [initialNotes, setInitialNotes] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
+  const dialogRef = useRef<HTMLDivElement>(null);
 
-  useEffect(() => {
-    if (!isOpen) return;
-    const handleKeyDown = (event: KeyboardEvent): void => {
-      if (event.key === 'Escape') {
-        onClose();
-      }
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isOpen, onClose]);
+  useFocusTrap(isOpen, dialogRef, onClose);
 
   if (!isOpen) return null;
 
@@ -127,6 +120,8 @@ export const NewTripModal: React.FC<NewTripModalProps> = ({
       onClick={onClose}
     >
       <motion.div
+        ref={dialogRef}
+        tabIndex={-1}
         initial={{ opacity: 0, scale: 0.95, y: 16 }}
         animate={{ opacity: 1, scale: 1, y: 0 }}
         exit={{ opacity: 0, scale: 0.95, y: 16 }}
@@ -158,7 +153,7 @@ export const NewTripModal: React.FC<NewTripModalProps> = ({
           </button>
         </div>
 
-        <form onSubmit={handleSubmit} className="mt-5 space-y-4">
+        <form noValidate onSubmit={handleSubmit} className="mt-5 space-y-4">
           <div>
             <label htmlFor="trip-name" className="block text-xs font-bold text-[#39313c]">
               Event or Trip Name <span className="text-[#492564]">*</span>

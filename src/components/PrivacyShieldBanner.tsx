@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useRef, useState } from 'react';
 import {
   ShieldCheck,
   Eye,
@@ -15,6 +15,7 @@ import {
   Building,
 } from 'lucide-react';
 import { PiiRedactionResult, PIIType } from '../types/expense.ts';
+import { useFocusTrap } from '../hooks/useFocusTrap.ts';
 
 /**
  * Props for the PrivacyShieldBanner component.
@@ -54,17 +55,10 @@ function getPiiIcon(type: PIIType): React.ReactNode {
  */
 export const PrivacyShieldBanner: React.FC<PrivacyShieldBannerProps> = ({ piiResult }) => {
   const [isModalOpen, setIsModalOpen] = useState(false);
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const closeModal = useCallback(() => setIsModalOpen(false), []);
 
-  useEffect(() => {
-    if (!isModalOpen) return;
-    const handleKeyDown = (event: KeyboardEvent): void => {
-      if (event.key === 'Escape') {
-        setIsModalOpen(false);
-      }
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isModalOpen]);
+  useFocusTrap(isModalOpen, dialogRef, closeModal);
 
   if (!piiResult || piiResult.totalDetected === 0) {
     return (
@@ -116,22 +110,24 @@ export const PrivacyShieldBanner: React.FC<PrivacyShieldBannerProps> = ({ piiRes
           aria-modal="true"
           aria-labelledby="pii-audit-title"
           className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-[#39313c]/60 p-4 backdrop-blur-xs"
-          onClick={() => setIsModalOpen(false)}
+          onClick={closeModal}
         >
           <div
+            ref={dialogRef}
+            tabIndex={-1}
             className="w-full max-w-lg rounded-3xl border border-[#cfc6ca] bg-white p-5 sm:p-6 shadow-[0_16px_40px_rgba(57,49,60,0.25)]"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between border-b border-[#e3dcd4] pb-3">
               <div className="flex items-center space-x-2">
                 <ShieldCheck className="h-5 w-5 text-[#492564]" aria-hidden="true" />
-                <h3 id="pii-audit-title" className="text-sm font-extrabold text-[#39313c]">
+                <h2 id="pii-audit-title" className="text-sm font-extrabold text-[#39313c]">
                   Locally Masked Details
-                </h3>
+                </h2>
               </div>
               <button
                 type="button"
-                onClick={() => setIsModalOpen(false)}
+                onClick={closeModal}
                 className="rounded-xl p-1.5 text-[#675c68] hover:bg-[#e3dcd4] transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#492564]"
                 aria-label="Close masked details dialog"
               >

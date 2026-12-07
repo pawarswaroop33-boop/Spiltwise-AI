@@ -294,7 +294,80 @@ function createTransferRecord(
 }
 
 /**
- * Runs the O(N log N) greedy Minimum-Cash-Flow settlement loop over integer paise.
+ * Generic binary max-heap providing O(log N) push/pop operations
+ * for true O(N log N) Minimum-Cash-Flow greedy matching.
+ */
+class BinaryMaxHeap<T> {
+  private readonly items: T[] = [];
+  private readonly getScore: (item: T) => number;
+
+  constructor(initialItems: T[], getScore: (item: T) => number) {
+    this.getScore = getScore;
+    for (const item of initialItems) {
+      this.push(item);
+    }
+  }
+
+  get size(): number {
+    return this.items.length;
+  }
+
+  push(item: T): void {
+    this.items.push(item);
+    this.siftUp(this.items.length - 1);
+  }
+
+  pop(): T | undefined {
+    if (this.items.length === 0) return undefined;
+    const top = this.items[0];
+    const last = this.items.pop();
+    if (this.items.length > 0 && last !== undefined) {
+      this.items[0] = last;
+      this.siftDown(0);
+    }
+    return top;
+  }
+
+  private siftUp(index: number): void {
+    let idx = index;
+    while (idx > 0) {
+      const parent = (idx - 1) >> 1;
+      if (this.getScore(this.items[idx]) <= this.getScore(this.items[parent])) break;
+      this.swap(idx, parent);
+      idx = parent;
+    }
+  }
+
+  private siftDown(index: number): void {
+    let idx = index;
+    const len = this.items.length;
+    while (true) {
+      const left = idx * 2 + 1;
+      const right = left + 1;
+      let largest = idx;
+
+      if (left < len && this.getScore(this.items[left]) > this.getScore(this.items[largest])) {
+        largest = left;
+      }
+      if (right < len && this.getScore(this.items[right]) > this.getScore(this.items[largest])) {
+        largest = right;
+      }
+      if (largest === idx) break;
+      this.swap(idx, largest);
+      idx = largest;
+    }
+  }
+
+  private swap(a: number, b: number): void {
+    const tmp = this.items[a];
+    this.items[a] = this.items[b];
+    this.items[b] = tmp;
+  }
+}
+
+/**
+ * Runs the O(N log N) greedy Minimum-Cash-Flow settlement loop over integer paise
+ * using dual binary max-heaps for creditor and debtor matching.
  *
  * @param creditors Positive-balance nodes
  * @param debtors Negative-balance nodes
@@ -308,17 +381,17 @@ function solveGreedyTransfers(
   participantUPIs: Record<string, string>,
   algorithmSteps: string[]
 ): SettlementTransfer[] {
+  const creditorHeap = new BinaryMaxHeap<BalanceNode>(creditors, (n) => n.amountPaise);
+  const debtorHeap = new BinaryMaxHeap<BalanceNode>(debtors, (n) => n.amountPaise);
   const transfers: SettlementTransfer[] = [];
   let transferId = 1;
 
-  while (creditors.length > 0 && debtors.length > 0) {
-    creditors.sort((a, b) => b.amountPaise - a.amountPaise);
-    debtors.sort((a, b) => b.amountPaise - a.amountPaise);
+  while (creditorHeap.size > 0 && debtorHeap.size > 0) {
+    const maxCreditor = creditorHeap.pop();
+    const maxDebtor = debtorHeap.pop();
+    if (!maxCreditor || !maxDebtor) break;
 
-    const maxCreditor = creditors[0];
-    const maxDebtor = debtors[0];
     const settlePaise = Math.min(maxCreditor.amountPaise, maxDebtor.amountPaise);
-
     if (settlePaise > 0) {
       const tx = createTransferRecord(
         `tx-${transferId++}`,
@@ -331,10 +404,14 @@ function solveGreedyTransfers(
       algorithmSteps.push(`Settled ₹${tx.amount.toFixed(2)}: ${tx.from} pays ${tx.to}.`);
     }
 
-    maxCreditor.amountPaise -= settlePaise;
-    maxDebtor.amountPaise -= settlePaise;
-    if (maxCreditor.amountPaise === 0) creditors.shift();
-    if (maxDebtor.amountPaise === 0) debtors.shift();
+    const remainingCreditor = maxCreditor.amountPaise - settlePaise;
+    const remainingDebtor = maxDebtor.amountPaise - settlePaise;
+    if (remainingCreditor > 0) {
+      creditorHeap.push({ name: maxCreditor.name, amountPaise: remainingCreditor });
+    }
+    if (remainingDebtor > 0) {
+      debtorHeap.push({ name: maxDebtor.name, amountPaise: remainingDebtor });
+    }
   }
 
   return transfers;

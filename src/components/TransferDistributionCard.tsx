@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import { SettlementResult, SettlementTransfer } from '../types/expense.ts';
 import { generateWhatsAppSummary } from '../utils/settlementGraph.ts';
+import { useFocusTrap } from '../hooks/useFocusTrap.ts';
 
 /**
  * Props for the TransferDistributionCard component.
@@ -66,6 +67,8 @@ export const TransferDistributionCard: React.FC<TransferDistributionCardProps> =
   const [copied, setCopied] = useState(false);
   const [activeQrTransfer, setActiveQrTransfer] = useState<SettlementTransfer | null>(null);
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const qrDialogRef = useRef<HTMLDivElement>(null);
+  const closeQrModal = useCallback(() => setActiveQrTransfer(null), []);
 
   // Clean up clipboard feedback timer on unmount
   useEffect(() => {
@@ -76,17 +79,7 @@ export const TransferDistributionCard: React.FC<TransferDistributionCardProps> =
     };
   }, []);
 
-  // Keyboard Escape handler for QR modal
-  useEffect(() => {
-    if (!activeQrTransfer) return;
-    const handleKeyDown = (event: KeyboardEvent): void => {
-      if (event.key === 'Escape') {
-        setActiveQrTransfer(null);
-      }
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [activeQrTransfer]);
+  useFocusTrap(Boolean(activeQrTransfer), qrDialogRef, closeQrModal);
 
   const handleCopyWhatsApp = useCallback(async (): Promise<void> => {
     const summary = generateWhatsAppSummary(tripTitle, result);
@@ -276,19 +269,21 @@ export const TransferDistributionCard: React.FC<TransferDistributionCardProps> =
           aria-modal="true"
           aria-labelledby="qr-modal-title"
           className="fixed inset-0 z-50 flex items-center justify-center bg-[#39313c]/60 p-4 backdrop-blur-xs"
-          onClick={() => setActiveQrTransfer(null)}
+          onClick={closeQrModal}
         >
           <div
+            ref={qrDialogRef}
+            tabIndex={-1}
             className="w-full max-w-sm rounded-3xl border border-[#cfc6ca] bg-white p-6 text-center shadow-[0_12px_36px_rgba(57,49,60,0.25)]"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between border-b border-[#e3dcd4] pb-3">
-              <h3 id="qr-modal-title" className="text-sm font-bold text-[#39313c]">
+              <h2 id="qr-modal-title" className="text-sm font-bold text-[#39313c]">
                 Scan &amp; Pay via UPI
-              </h3>
+              </h2>
               <button
                 type="button"
-                onClick={() => setActiveQrTransfer(null)}
+                onClick={closeQrModal}
                 className="rounded-xl p-1 text-[#675c68] hover:bg-[#e3dcd4] transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#492564]"
                 aria-label="Close QR dialog"
               >
