@@ -4,18 +4,14 @@
  */
 
 import express, { Request, Response, NextFunction } from 'express';
-import path from 'path';
-import { fileURLToPath } from 'url';
 import dotenv from 'dotenv';
+import { createServer as createViteServer } from 'vite';
 import parseExpensesHandler, {
   GEMINI_MODEL,
   isGeminiKeyConfigured,
 } from './api/parse-expenses.ts';
 
 dotenv.config();
-
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
 
 const app = express();
 const PORT = parseInt(process.env.PORT || '3000', 10);
@@ -62,12 +58,11 @@ app.post('/api/parse-expenses', (req: Request, res: Response) => {
  */
 async function startServer(): Promise<void> {
   if (process.env.NODE_ENV === 'production') {
-    app.use(express.static(path.resolve(__dirname, 'dist')));
+    app.use(express.static('dist'));
     app.get('*', (_req: Request, res: Response) => {
-      res.sendFile(path.resolve(__dirname, 'dist', 'index.html'));
+      res.sendFile('index.html', { root: 'dist' });
     });
   } else {
-    const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: { middlewareMode: true },
       appType: 'spa',

@@ -16,8 +16,33 @@ export const MAX_INPUT_CHARS = 8000;
  */
 export const GEMINI_MODEL = 'gemini-3.1-flash-lite';
 
+const STRIP_BLOCK_TAGS = ['script', 'iframe', 'embed', 'object', 'style'] as const;
+
 /**
- * Strips HTML tags, script/iframe blocks, and dangerous URI/event-handler payloads
+ * Removes a matching HTML block tag pair linearly without backtracking regexes.
+ *
+ * @param source Input string
+ * @param tagName Tag name to strip (e.g. 'script')
+ * @returns Text with tag blocks removed
+ */
+function stripHtmlBlock(source: string, tagName: string): string {
+  const lowerOpen = `<${tagName}`;
+  const lowerClose = `</${tagName}>`;
+  let result = source;
+  let startIdx = result.toLowerCase().indexOf(lowerOpen);
+
+  while (startIdx !== -1) {
+    const closeIdx = result.toLowerCase().indexOf(lowerClose, startIdx);
+    const endIdx = closeIdx === -1 ? result.length : closeIdx + lowerClose.length;
+    result = result.slice(0, startIdx) + result.slice(endIdx);
+    startIdx = result.toLowerCase().indexOf(lowerOpen);
+  }
+
+  return result;
+}
+
+/**
+ * Strips HTML tags, active block tags, and dangerous URI/event-handler payloads
  * to enforce server-side defense-in-depth against XSS and injection attacks.
  *
  * @param input Untrusted user text payload
@@ -25,14 +50,16 @@ export const GEMINI_MODEL = 'gemini-3.1-flash-lite';
  */
 export function sanitizeServerInput(input: string): string {
   if (!input || typeof input !== 'string') return '';
-  return input
-    .replace(/<script\b[^<]*(?:(?!<\/script>)<[^<]*)*<\/script>/gi, '')
-    .replace(/<iframe\b[^<]*(?:(?!<\/iframe>)<[^<]*)*<\/iframe>/gi, '')
-    .replace(/<embed\b[^<]*(?:(?!<\/embed>)<[^<]*)*<\/embed>/gi, '')
-    .replace(/<object\b[^<]*(?:(?!<\/object>)<[^<]*)*<\/object>/gi, '')
-    .replace(/<[^>]+>/g, '')
+
+  let cleaned = input;
+  for (const tag of STRIP_BLOCK_TAGS) {
+    cleaned = stripHtmlBlock(cleaned, tag);
+  }
+
+  return cleaned
+    .replace(/<[^<>]{0,200}>/g, '')
     .replace(/javascript\s*:/gi, '')
-    .replace(/on[a-z]+\s*=/gi, '')
+    .replace(/\bon[a-z]{1,24}\s*=/gi, '')
     .trim();
 }
 
@@ -44,9 +71,7 @@ export function sanitizeServerInput(input: string): string {
 export function isGeminiKeyConfigured(): boolean {
   const apiKey = process.env.GEMINI_API_KEY;
   return Boolean(
-    apiKey &&
-      apiKey !== 'MY_GEMINI_API_KEY' &&
-      apiKey.trim().length > 0
+    apiKey && apiKey !== 'MY_GEMINI_API_KEY' && apiKey.trim().length > 0
   );
 }
 
@@ -133,12 +158,102 @@ const EXPENSE_RESPONSE_SCHEMA = {
   required: ['title', 'currency', 'participants', 'expenses', 'anomalies'],
 };
 
+type ValidationResult =
+  | { ok: true; sanitizedText: string }
+  | { ok: false; status: number; error: string };
+
+/**
+ * Validates HTTP method, payload presence, character cap (<= 8000), and XSS sanitization.
+ *
+ * @param req Incoming Express/Serverless request
+ * @returns Validated sanitizedText or error descriptor
+ */
+function validateRequestPayload(req: Request): ValidationResult {
+  if (req.method !== 'POST') {
+    return { ok: false, status: 405, error: 'Method Not Allowed. Use POST.' };
+  }
+
+  const body = req.body as Record<string, unknown> | undefined;
+  const rawInput = body?.rawText;
+
+  if (!rawInput || typeof rawInput !== 'string') {
+    return { ok: false, status: 400, error: 'Invalid request: "rawText" string field is required.' };
+  }
+
+  if (rawInput.length > MAX_INPUT_CHARS) {
+    return {
+      ok: false,
+      status: 413,
+      error: `Payload Too Large: expense text exceeds the ${MAX_INPUT_CHARS.toLocaleString()} character limit.`,
+    };
+  }
+
+  const sanitizedText = sanitizeServerInput(rawInput);
+  if (!sanitizedText) {
+    return { ok: false, status: 400, error: 'Invalid request: input contains no parseable text.' };
+  }
+
+  return { ok: true, sanitizedText };
+}
+
+/**
+ * Queries Gemini on the server using strict JSON responseSchema.
+ *
+ * @param sanitizedText XSS-sanitized and PII-masked text
+ * @returns Parsed JSON object or null if upstream returned empty text
+ */
+async function callGeminiExpenseAgent(
+  sanitizedText: string
+): Promise<Record<string, unknown> | null> {
+  const ai = new GoogleGenAI({
+    apiKey: process.env.GEMINI_API_KEY,
+    httpOptions: {
+      headers: { 'User-Agent': 'aistudio-build' },
+    },
+  });
+
+  const response = await ai.models.generateContent({
+    model: GEMINI_MODEL,
+    contents: sanitizedText,
+    config: {
+      systemInstruction: EXPENSE_AGENT_SYSTEM_PROMPT,
+      responseMimeType: 'application/json',
+      responseSchema: EXPENSE_RESPONSE_SCHEMA,
+    },
+  });
+
+  if (!response.text) return null;
+  return JSON.parse(response.text) as Record<string, unknown>;
+}
+
+/**
+ * Formats validated Gemini output into a normalized API JSON payload.
+ *
+ * @param parsedData Raw parsed JSON record
+ * @param startTime Request start timestamp in ms
+ * @returns Normalized response body
+ */
+function buildSuccessPayload(
+  parsedData: Record<string, unknown>,
+  startTime: number
+): Record<string, unknown> {
+  return {
+    success: true,
+    title: typeof parsedData.title === 'string' ? parsedData.title : 'Group Expenses',
+    currency: typeof parsedData.currency === 'string' ? parsedData.currency : 'INR',
+    participants: Array.isArray(parsedData.participants) ? parsedData.participants : [],
+    expenses: Array.isArray(parsedData.expenses) ? parsedData.expenses : [],
+    anomalies: Array.isArray(parsedData.anomalies) ? parsedData.anomalies : [],
+    parsedAt: new Date().toISOString(),
+    engineMode: 'gemini',
+    parsingLatencyMs: Math.max(1, Date.now() - startTime),
+  };
+}
+
 /**
  * Server-side HTTP handler for POST /api/parse-expenses.
  * Isolates GEMINI_API_KEY strictly on the server, validates payload size (<= 8000 chars),
  * strips HTML/XSS payloads, and returns sanitized JSON or a graceful fallback signal.
- *
- * Compatible with both Express routes and Vercel Serverless Functions.
  *
  * @param req Incoming HTTP request with `{ rawText: string }` JSON body
  * @param res Outgoing HTTP response
@@ -147,34 +262,9 @@ export default async function parseExpensesHandler(
   req: Request,
   res: Response
 ): Promise<void> {
-  if (req.method !== 'POST') {
-    res.status(405).json({ error: 'Method Not Allowed. Use POST.' });
-    return;
-  }
-
-  const startTime = Date.now();
-  const body = req.body as Record<string, unknown> | undefined;
-  const rawInput = body?.rawText;
-
-  if (!rawInput || typeof rawInput !== 'string') {
-    res.status(400).json({
-      error: 'Invalid request: "rawText" string field is required.',
-    });
-    return;
-  }
-
-  if (rawInput.length > MAX_INPUT_CHARS) {
-    res.status(413).json({
-      error: `Payload Too Large: expense text exceeds the ${MAX_INPUT_CHARS.toLocaleString()} character limit.`,
-    });
-    return;
-  }
-
-  const sanitizedText = sanitizeServerInput(rawInput);
-  if (!sanitizedText) {
-    res.status(400).json({
-      error: 'Invalid request: input contains no parseable text after sanitization.',
-    });
+  const validation = validateRequestPayload(req);
+  if (!validation.ok) {
+    res.status(validation.status).json({ error: validation.error });
     return;
   }
 
@@ -182,61 +272,29 @@ export default async function parseExpensesHandler(
     res.status(200).json({
       fallbackRequired: true,
       reason: 'AI parsing service is not configured on the server.',
-      sanitizedText,
+      sanitizedText: validation.sanitizedText,
     });
     return;
   }
 
+  const startTime = Date.now();
   try {
-    const ai = new GoogleGenAI({
-      apiKey: process.env.GEMINI_API_KEY,
-      httpOptions: {
-        headers: {
-          'User-Agent': 'aistudio-build',
-        },
-      },
-    });
-
-    const response = await ai.models.generateContent({
-      model: GEMINI_MODEL,
-      contents: sanitizedText,
-      config: {
-        systemInstruction: EXPENSE_AGENT_SYSTEM_PROMPT,
-        responseMimeType: 'application/json',
-        responseSchema: EXPENSE_RESPONSE_SCHEMA,
-      },
-    });
-
-    const parsedJsonText = response.text;
-    if (!parsedJsonText) {
+    const parsedData = await callGeminiExpenseAgent(validation.sanitizedText);
+    if (!parsedData) {
       res.status(200).json({
         fallbackRequired: true,
         reason: 'Empty response received from parsing model.',
-        sanitizedText,
+        sanitizedText: validation.sanitizedText,
       });
       return;
     }
 
-    const parsedData = JSON.parse(parsedJsonText) as Record<string, unknown>;
-    const latencyMs = Math.max(1, Date.now() - startTime);
-
-    res.status(200).json({
-      success: true,
-      title: typeof parsedData.title === 'string' ? parsedData.title : 'Group Expenses',
-      currency: typeof parsedData.currency === 'string' ? parsedData.currency : 'INR',
-      participants: Array.isArray(parsedData.participants) ? parsedData.participants : [],
-      expenses: Array.isArray(parsedData.expenses) ? parsedData.expenses : [],
-      anomalies: Array.isArray(parsedData.anomalies) ? parsedData.anomalies : [],
-      parsedAt: new Date().toISOString(),
-      engineMode: 'gemini',
-      parsingLatencyMs: latencyMs,
-    });
+    res.status(200).json(buildSuccessPayload(parsedData, startTime));
   } catch (_err: unknown) {
-    // Sanitized error response: never leak stack traces, internal hostnames, or API key details
     res.status(200).json({
       fallbackRequired: true,
       reason: 'Upstream AI parser unavailable; switched to local deterministic parser.',
-      sanitizedText,
+      sanitizedText: validation.sanitizedText,
     });
   }
 }

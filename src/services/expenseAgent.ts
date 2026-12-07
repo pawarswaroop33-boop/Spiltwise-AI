@@ -57,6 +57,31 @@ const VALID_CATEGORIES: ReadonlySet<ExpenseCategory> = new Set([
 ]);
 
 /**
+ * Parses and validates a strictly positive monetary amount.
+ *
+ * @param raw Unknown amount field
+ * @returns Rounded positive INR number or null
+ */
+function parsePositiveAmount(raw: unknown): number | null {
+  const val = typeof raw === 'number' ? raw : parseFloat(String(raw ?? 'NaN'));
+  if (!Number.isFinite(val) || val <= 0) return null;
+  return Math.round(val * 100) / 100;
+}
+
+/**
+ * Filters an unknown value into an array of trimmed non-empty strings.
+ *
+ * @param raw Unknown array value
+ * @returns Clean string array
+ */
+function sanitizeStringList(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .filter((entry): entry is string => typeof entry === 'string' && entry.trim().length > 0)
+    .map((entry) => entry.trim());
+}
+
+/**
  * Runtime type guard & sanitizer validating an untrusted raw expense item from the API.
  * Returns null if the item is malformed or contains non-positive/NaN monetary amounts.
  *
@@ -73,52 +98,29 @@ export function validateExpenseItem(
   if (!rawItem || typeof rawItem !== 'object') return null;
 
   const item = rawItem as Record<string, unknown>;
-  const amountVal =
-    typeof item.amount === 'number'
-      ? item.amount
-      : parseFloat(String(item.amount ?? 'NaN'));
-
-  if (!Number.isFinite(amountVal) || amountVal <= 0) {
-    return null;
-  }
-
+  const amount = parsePositiveAmount(item.amount);
   const paidBy = typeof item.paidBy === 'string' ? item.paidBy.trim() : '';
-  if (!paidBy) {
-    return null;
-  }
-
-  const description =
-    typeof item.description === 'string' && item.description.trim().length > 0
-      ? item.description.trim()
-      : `Expense ${index + 1}`;
+  if (amount === null || !paidBy) return null;
 
   const rawCategory = typeof item.category === 'string' ? item.category : 'Other';
-  const category: ExpenseCategory = VALID_CATEGORIES.has(rawCategory as ExpenseCategory)
+  const category = VALID_CATEGORIES.has(rawCategory as ExpenseCategory)
     ? (rawCategory as ExpenseCategory)
     : 'Other';
-
-  const rawSplit = Array.isArray(item.splitBetween)
-    ? item.splitBetween
-        .filter((entry): entry is string => typeof entry === 'string' && entry.trim().length > 0)
-        .map((entry) => entry.trim())
-    : [];
-
-  const splitBetween = rawSplit.length > 0 ? rawSplit : [...fallbackParticipants];
+  const rawSplit = sanitizeStringList(item.splitBetween);
+  const appliedRules = sanitizeStringList(item.appliedRules);
 
   return {
-    id:
-      typeof item.id === 'string' && item.id.trim().length > 0
-        ? item.id.trim()
-        : `exp-${index + 1}`,
-    description,
-    amount: Math.round(amountVal * 100) / 100,
+    id: typeof item.id === 'string' && item.id.trim() ? item.id.trim() : `exp-${index + 1}`,
+    description:
+      typeof item.description === 'string' && item.description.trim()
+        ? item.description.trim()
+        : `Expense ${index + 1}`,
+    amount,
     paidBy,
-    splitBetween,
+    splitBetween: rawSplit.length > 0 ? rawSplit : [...fallbackParticipants],
     category,
     notes: typeof item.notes === 'string' && item.notes.trim() ? item.notes.trim() : undefined,
-    appliedRules: Array.isArray(item.appliedRules)
-      ? item.appliedRules.filter((r): r is string => typeof r === 'string' && r.trim().length > 0)
-      : undefined,
+    appliedRules: appliedRules.length > 0 ? appliedRules : undefined,
   };
 }
 
@@ -136,31 +138,16 @@ export function validateParsedPayload(
   fallbackLatencyMs: number
 ): ParsedExpenseGroup | null {
   if (!payload || typeof payload !== 'object') return null;
-
   const data = payload as Record<string, unknown>;
-  if (data.fallbackRequired === true || data.success !== true) {
-    return null;
-  }
+  if (data.fallbackRequired === true || data.success !== true) return null;
 
-  const participants = Array.isArray(data.participants)
-    ? data.participants
-        .filter((p): p is string => typeof p === 'string' && p.trim().length > 0)
-        .map((p) => p.trim())
-    : [];
-
+  const participants = sanitizeStringList(data.participants);
   const rawExpenses = Array.isArray(data.expenses) ? data.expenses : [];
-  const expenses: ExpenseItem[] = [];
+  const expenses = rawExpenses
+    .map((item, idx) => validateExpenseItem(item, idx, participants))
+    .filter((item): item is ExpenseItem => item !== null);
 
-  rawExpenses.forEach((rawItem, idx) => {
-    const validated = validateExpenseItem(rawItem, idx, participants);
-    if (validated) {
-      expenses.push(validated);
-    }
-  });
-
-  if (expenses.length === 0) {
-    return null;
-  }
+  if (expenses.length === 0) return null;
 
   const anomalies: DisputeAnomaly[] = Array.isArray(data.anomalies)
     ? data.anomalies.filter(
@@ -173,17 +160,13 @@ export function validateParsedPayload(
     : [];
 
   return {
-    title:
-      typeof data.title === 'string' && data.title.trim().length > 0
-        ? data.title.trim()
-        : 'Group Expenses',
+    title: typeof data.title === 'string' && data.title.trim() ? data.title.trim() : 'Group Expenses',
     currency: 'INR',
     participants,
     expenses,
     anomalies,
     rawNotes: sanitizedText,
-    parsedAt:
-      typeof data.parsedAt === 'string' ? data.parsedAt : new Date().toISOString(),
+    parsedAt: typeof data.parsedAt === 'string' ? data.parsedAt : new Date().toISOString(),
     engineMode: 'gemini',
     parsingLatencyMs:
       typeof data.parsingLatencyMs === 'number' && Number.isFinite(data.parsingLatencyMs)
@@ -205,40 +188,21 @@ export function verifySettlementInvariant(result: SettlementResult): boolean {
   let netSumPaise = 0;
 
   for (const audit of Object.values(result.balances)) {
-    const paid = Math.round(audit.totalPaid * 100);
-    const consumed = Math.round(audit.totalConsumed * 100);
-    const net = Math.round(audit.netBalance * 100);
-    totalPaidPaise += paid;
-    totalConsumedPaise += consumed;
-    netSumPaise += net;
+    totalPaidPaise += Math.round(audit.totalPaid * 100);
+    totalConsumedPaise += Math.round(audit.totalConsumed * 100);
+    netSumPaise += Math.round(audit.netBalance * 100);
   }
 
   return totalPaidPaise === totalConsumedPaise && netSumPaise === 0;
 }
 
 /**
- * Autonomous 4-stage SplitFair client orchestrator:
- * 1. Local Zero-Leak PII Firewall & XSS Sanitizer (browser memory only)
- * 2. Server-side Gemini Expense & Rule Agent with AbortController timeout & runtime schema validation,
- *    automatically falling back to the deterministic local parser on timeout, offline, or invalid output
- * 3. Integer-paise O(N log N) Minimum-Cash-Flow Graph Settlement Engine
- * 4. Arithmetic Self-Verification (∑ paid === ∑ fairShare) & local PII token rehydration
+ * Creates the initial 4-stage execution trace list.
  *
- * @param rawInput Raw group notes, WhatsApp chats, or itemized bills
- * @param onTraceUpdate Optional listener invoked after each stage transition
- * @param options Optional timeout and endpoint overrides
- * @returns Complete audited pipeline execution result
+ * @returns Array of 4 PipelineTrace entries
  */
-export async function runAutonomousPipeline(
-  rawInput: string,
-  onTraceUpdate?: TraceUpdateCallback,
-  options: PipelineOptions = {}
-): Promise<PipelineExecutionResult> {
-  const timeoutMs = options.timeoutMs ?? 10000;
-  const endpoint = options.endpoint ?? '/api/parse-expenses';
-  const pipelineStart = typeof performance !== 'undefined' ? performance.now() : Date.now();
-
-  const traceSteps: PipelineTrace[] = [
+function createInitialTrace(): PipelineTrace[] {
+  return [
     {
       step: 1,
       name: 'Local Zero-Leak PII Firewall',
@@ -268,41 +232,33 @@ export async function runAutonomousPipeline(
       details: 'Awaiting integer-paise net balance computation...',
     },
   ];
+}
 
-  const updateTrace = (
-    stepIdx: number,
-    status: PipelineTrace['status'],
-    latencyMs: number,
-    details: string
-  ): void => {
-    traceSteps[stepIdx].status = status;
-    traceSteps[stepIdx].latencyMs = latencyMs;
-    traceSteps[stepIdx].details = details;
-    if (onTraceUpdate) {
-      onTraceUpdate([...traceSteps]);
-    }
-  };
+/**
+ * Measures elapsed milliseconds since a monotonic start timestamp.
+ *
+ * @param start Start timestamp
+ * @returns Rounded latency >= 1ms
+ */
+function elapsedMs(start: number): number {
+  const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+  return Math.max(1, Math.round(now - start));
+}
 
-  // Stage 1: Local Zero-Leak PII Firewall & XSS Sanitizer
-  const piiStart = typeof performance !== 'undefined' ? performance.now() : Date.now();
-  const piiResult = sanitizePII(rawInput);
-  const piiLatency = Math.max(
-    1,
-    Math.round((typeof performance !== 'undefined' ? performance.now() : Date.now()) - piiStart)
-  );
-
-  updateTrace(
-    0,
-    'completed',
-    piiLatency,
-    `Masked ${piiResult.totalDetected} sensitive entities locally (${piiResult.detectionCounts.UPI} UPIs, ${piiResult.detectionCounts.PHONE} phones, ${piiResult.detectionCounts.UTR + piiResult.detectionCounts.BANK} UTR/bank refs).`
-  );
-
-  // Stage 2: Autonomous Expense & Rule Parsing with AbortController timeout & fallback
-  updateTrace(1, 'in_progress', 0, 'Extracting structured bills and conditional split rules...');
-  const stage2Start = typeof performance !== 'undefined' ? performance.now() : Date.now();
-
-  let parsedGroup: ParsedExpenseGroup | null = null;
+/**
+ * Attempts server-side AI extraction with AbortController timeout, falling back locally on error.
+ *
+ * @param sanitizedText PII-masked expense text
+ * @param endpoint API endpoint URL
+ * @param timeoutMs Timeout threshold in milliseconds
+ * @returns Validated ParsedExpenseGroup
+ */
+async function resolveParsedExpenses(
+  sanitizedText: string,
+  endpoint: string,
+  timeoutMs: number
+): Promise<ParsedExpenseGroup> {
+  const stageStart = typeof performance !== 'undefined' ? performance.now() : Date.now();
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
 
@@ -310,107 +266,118 @@ export async function runAutonomousPipeline(
     const response = await fetch(endpoint, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ rawText: piiResult.sanitizedText }),
+      body: JSON.stringify({ rawText: sanitizedText }),
       signal: controller.signal,
     });
 
     if (response.ok) {
       const jsonPayload: unknown = await response.json();
-      const measuredLatency = Math.max(
-        1,
-        Math.round((typeof performance !== 'undefined' ? performance.now() : Date.now()) - stage2Start)
-      );
-      parsedGroup = validateParsedPayload(
-        jsonPayload,
-        piiResult.sanitizedText,
-        measuredLatency
-      );
+      const validated = validateParsedPayload(jsonPayload, sanitizedText, elapsedMs(stageStart));
+      if (validated) return validated;
     }
-  } catch (_networkOrAbortError) {
-    parsedGroup = null;
+  } catch (_err) {
+    // Fall through to deterministic local fallback
   } finally {
     clearTimeout(timeoutId);
   }
 
-  if (!parsedGroup) {
-    const localParsed = parseExpensesLocally(piiResult.sanitizedText);
-    parsedGroup = {
-      ...localParsed,
-      engineMode: 'local_fallback',
-    };
-  }
+  return { ...parseExpensesLocally(sanitizedText), engineMode: 'local_fallback' };
+}
 
-  const stage2Latency = Math.max(
-    1,
-    Math.round((typeof performance !== 'undefined' ? performance.now() : Date.now()) - stage2Start)
+/**
+ * Updates a trace entry and invokes the optional trace progress callback.
+ */
+function updateTrace(
+  traceSteps: PipelineTrace[],
+  idx: number,
+  status: PipelineTrace['status'],
+  latencyMs: number,
+  details: string,
+  callback?: TraceUpdateCallback
+): void {
+  traceSteps[idx].status = status;
+  traceSteps[idx].latencyMs = latencyMs;
+  traceSteps[idx].details = details;
+  if (callback) callback([...traceSteps]);
+}
+
+/**
+ * Autonomous 4-stage SplitFair client orchestrator:
+ * 1. Local Zero-Leak PII Firewall & XSS Sanitizer (browser memory only)
+ * 2. Server-side Gemini Expense & Rule Agent with AbortController timeout & local fallback
+ * 3. Integer-paise O(N log N) Minimum-Cash-Flow Graph Settlement Engine
+ * 4. Arithmetic Self-Verification (∑ paid === ∑ fairShare) & local PII token rehydration
+ *
+ * @param rawInput Raw group notes, WhatsApp chats, or itemized bills
+ * @param onTraceUpdate Optional listener invoked after each stage transition
+ * @param options Optional timeout and endpoint overrides
+ * @returns Complete audited pipeline execution result
+ */
+export async function runAutonomousPipeline(
+  rawInput: string,
+  onTraceUpdate?: TraceUpdateCallback,
+  options: PipelineOptions = {}
+): Promise<PipelineExecutionResult> {
+  const pipelineStart = typeof performance !== 'undefined' ? performance.now() : Date.now();
+  const traceSteps = createInitialTrace();
+
+  // Stage 1: Local Zero-Leak PII Firewall
+  const piiStart = typeof performance !== 'undefined' ? performance.now() : Date.now();
+  const piiResult = sanitizePII(rawInput);
+  updateTrace(
+    traceSteps,
+    0,
+    'completed',
+    elapsedMs(piiStart),
+    `Masked ${piiResult.totalDetected} sensitive entities locally.`,
+    onTraceUpdate
   );
 
+  // Stage 2: Autonomous Expense & Rule Parsing
+  updateTrace(traceSteps, 1, 'in_progress', 0, 'Extracting structured bills and rules...', onTraceUpdate);
+  const s2Start = typeof performance !== 'undefined' ? performance.now() : Date.now();
+  const parsedGroup = await resolveParsedExpenses(
+    piiResult.sanitizedText,
+    options.endpoint ?? '/api/parse-expenses',
+    options.timeoutMs ?? 10000
+  );
   updateTrace(
+    traceSteps,
     1,
     'completed',
-    stage2Latency,
-    `Extracted ${parsedGroup.expenses.length} expenses across ${parsedGroup.participants.length} members (${parsedGroup.engineMode === 'gemini' ? 'Server AI Agent' : 'Local Deterministic Fallback'}).`
+    elapsedMs(s2Start),
+    `Extracted ${parsedGroup.expenses.length} expenses across ${parsedGroup.participants.length} members.`,
+    onTraceUpdate
   );
 
-  // Correlate participant UPI VPAs strictly in browser memory
-  const participantUPIs = correlateParticipantUPIs(
-    rawInput,
-    parsedGroup.participants,
-    piiResult.tokenMap
-  );
-
-  // Stage 3: Integer-Paise O(N log N) Minimum-Cash-Flow Graph Settlement
-  updateTrace(2, 'in_progress', 0, 'Running O(N log N) integer-paise graph simplification...');
-  const stage3Start = typeof performance !== 'undefined' ? performance.now() : Date.now();
-
-  const settlementResult = simplifySettlementGraph(
-    parsedGroup.expenses,
-    parsedGroup.participants,
-    participantUPIs
-  );
-
-  const stage3Latency = Math.max(
-    1,
-    Math.round((typeof performance !== 'undefined' ? performance.now() : Date.now()) - stage3Start)
-  );
-
+  // Stage 3: Integer-Paise O(N log N) Graph Settlement
+  const participantUPIs = correlateParticipantUPIs(rawInput, parsedGroup.participants, piiResult.tokenMap);
+  const s3Start = typeof performance !== 'undefined' ? performance.now() : Date.now();
+  const settlementResult = simplifySettlementGraph(parsedGroup.expenses, parsedGroup.participants, participantUPIs);
   updateTrace(
+    traceSteps,
     2,
     'completed',
-    stage3Latency,
-    `Reduced ${settlementResult.theoreticalMaxTransfers} pairwise transfers to ${settlementResult.simplifiedTransfersCount} optimal bilateral transfers (${settlementResult.reductionPercentage}% reduction).`
+    elapsedMs(s3Start),
+    `Reduced ${settlementResult.theoreticalMaxTransfers} transfers to ${settlementResult.simplifiedTransfersCount} optimal transfers.`,
+    onTraceUpdate
   );
 
-  // Stage 4: Arithmetic Self-Verification & Local Token Rehydration
-  updateTrace(3, 'in_progress', 0, 'Verifying zero-sum paise invariant and rehydrating local tokens...');
-  const stage4Start = typeof performance !== 'undefined' ? performance.now() : Date.now();
-
+  // Stage 4: Self-Verification & Local Token Rehydration
+  const s4Start = typeof performance !== 'undefined' ? performance.now() : Date.now();
   settlementResult.anomalies = [...parsedGroup.anomalies, ...settlementResult.anomalies];
-
   settlementResult.transfers.forEach((tx) => {
     tx.from = restorePII(tx.from, piiResult.tokenMap);
     tx.to = restorePII(tx.to, piiResult.tokenMap);
   });
-
   const arithmeticVerified = verifySettlementInvariant(settlementResult);
-
-  const stage4Latency = Math.max(
-    1,
-    Math.round((typeof performance !== 'undefined' ? performance.now() : Date.now()) - stage4Start)
-  );
-
   updateTrace(
+    traceSteps,
     3,
     'completed',
-    stage4Latency,
-    arithmeticVerified
-      ? `Verified ∑ paid === ∑ fairShare across ${Object.keys(settlementResult.balances).length} accounts with 0.00 paise residual.`
-      : 'Completed balance audit with residual adjustment flag.'
-  );
-
-  const totalLatencyMs = Math.max(
-    1,
-    Math.round((typeof performance !== 'undefined' ? performance.now() : Date.now()) - pipelineStart)
+    elapsedMs(s4Start),
+    arithmeticVerified ? 'Verified ∑ paid === ∑ fairShare with 0.00 paise residual.' : 'Completed balance audit.',
+    onTraceUpdate
   );
 
   return {
@@ -419,7 +386,7 @@ export async function runAutonomousPipeline(
     settlementResult,
     participantUPIs,
     traceSteps,
-    totalLatencyMs,
+    totalLatencyMs: elapsedMs(pipelineStart),
     arithmeticVerified,
   };
 }

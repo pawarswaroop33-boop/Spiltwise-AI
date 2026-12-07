@@ -6,67 +6,63 @@
 import { PiiRedactionResult, PIIType, RedactedToken } from '../types/expense.ts';
 
 /**
- * Common Indian UPI handle suffixes (Virtual Payment Addresses).
- * Matches popular PSP providers: GPay (okaxis, okhdfcbank, oksbi, okicici),
- * PhonePe (ybl, ibl, axl), Paytm (paytm), BHIM (upi), and major Indian banks.
+ * Static regex literal for matching Indian UPI Virtual Payment Addresses (VPAs).
+ * Supports GPay, PhonePe, Paytm, BHIM, and major Indian bank handles.
  */
-const UPI_VPA_PROVIDERS = [
-  'okaxis',
-  'okhdfcbank',
-  'okicici',
-  'oksbi',
-  'ybl',
-  'ibl',
-  'axl',
-  'upi',
-  'paytm',
-  'apl',
-  'barodampay',
-  'postbank',
-  'kotak',
-  'icici',
-  'sbi',
-  'hdfcbank',
-  'federal',
-  'indus',
-  'idbi',
-  'pnb',
-  'yesbank',
-  'freecharge',
-  'airtel',
-  'jupiteraxis',
-  'fi',
-];
+const UPI_REGEX =
+  /\b[a-zA-Z0-9.\-_]{2,64}@(?:okaxis|okhdfcbank|okicici|oksbi|ybl|ibl|axl|upi|paytm|apl|barodampay|postbank|kotak|icici|sbi|hdfcbank|federal|indus|idbi|pnb|yesbank|freecharge|airtel|jupiteraxis|fi)\b/gi;
 
 /**
- * Regex for matching Indian UPI IDs (e.g. arjun.kumar@okaxis, priya99@ybl, user@upi).
+ * Bounded regex for standard email addresses (executed after UPI VPA matching).
  */
-const UPI_REGEX = new RegExp(
-  `\\b[a-zA-Z0-9.\\-_]{2,64}@(?:${UPI_VPA_PROVIDERS.join('|')})\\b`,
-  'gi'
-);
+const EMAIL_REGEX = /\b[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]{1,128}\.[A-Za-z]{2,8}\b/g;
 
 /**
- * Regex for standard email addresses (executed after UPI VPA matching).
- */
-const EMAIL_REGEX = /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,8}\b/g;
-
-/**
- * Regex for 10-digit Indian mobile phone numbers with optional +91, 91, or 0 prefixes.
- * Valid Indian mobile numbers start with digits 6, 7, 8, or 9.
+ * Bounded regex for 10-digit Indian mobile numbers with optional +91, 91, or 0 prefixes.
  */
 const PHONE_REGEX = /(?:(?:\+91|91|0)[\s\-]?)?(?:[6-9]\d{4}[\s\-]?\d{5}|[6-9]\d{9})\b/g;
 
 /**
- * Regexes for labeled UTR references, IFSC codes, bank account numbers, and standalone 12-18 digit UTR/account IDs.
+ * Bounded regexes for UTR references, IFSC codes, bank account numbers, and standalone 12-18 digit IDs.
  */
-const UTR_REF_REGEX = /\b(?:UTR|Ref|IMPS|Txn|Transaction\s*(?:ID|No|#))[\s:#\-]*([0-9A-Za-z]{8,22})\b/gi;
+const UTR_REF_REGEX = /\b(?:UTR|Ref|IMPS|Txn|Transaction\s{0,3}(?:ID|No|#))[\s:#\-]{0,5}([0-9A-Za-z]{8,22})\b/gi;
 const IFSC_REGEX = /\b[A-Z]{4}0[A-Z0-9]{6}\b/g;
-const BANK_ACC_REGEX = /\b(?:A\/C|Account|Acc|Acct)[\s:#\-]*(\d{9,18})\b/gi;
+const BANK_ACC_REGEX = /\b(?:A\/C|Account|Acc|Acct)[\s:#\-]{0,5}(\d{9,18})\b/gi;
 const STANDALONE_UTR_REGEX = /\b(?!91[6-9]\d{9}\b)\d{12,18}\b/g;
 
+const BLOCK_TAGS = ['script', 'style', 'iframe', 'object', 'embed'] as const;
+
+interface MaskState {
+  tokens: RedactedToken[];
+  tokenMap: Record<string, string>;
+  counts: Record<PIIType, number>;
+}
+
 /**
- * Strips dangerous HTML tags, script/iframe/style blocks, inline event handlers,
+ * Removes an HTML block tag pair linearly via indexOf without backtracking regexes.
+ *
+ * @param source Raw input string
+ * @param tagName Tag name to remove
+ * @returns Text with matching tag block stripped
+ */
+function stripTagBlock(source: string, tagName: string): string {
+  const openTag = `<${tagName}`;
+  const closeTag = `</${tagName}>`;
+  let output = source;
+  let start = output.toLowerCase().indexOf(openTag);
+
+  while (start !== -1) {
+    const closeIdx = output.toLowerCase().indexOf(closeTag, start);
+    const end = closeIdx === -1 ? output.length : closeIdx + closeTag.length;
+    output = output.slice(0, start) + output.slice(end);
+    start = output.toLowerCase().indexOf(openTag);
+  }
+
+  return output;
+}
+
+/**
+ * Strips dangerous HTML tags, active script/iframe/style blocks, inline event handlers,
  * and javascript: pseudo-URIs from untrusted user input to prevent XSS attacks.
  *
  * @param input Raw user-supplied text
@@ -74,15 +70,114 @@ const STANDALONE_UTR_REGEX = /\b(?!91[6-9]\d{9}\b)\d{12,18}\b/g;
  */
 export function stripHtmlTags(input: string): string {
   if (!input || typeof input !== 'string') return '';
-  return input
-    .replace(/<script\b[^<]*(?:(?!<\/script>)<[^<]*)*<\/script>/gi, '')
-    .replace(/<style\b[^<]*(?:(?!<\/style>)<[^<]*)*<\/style>/gi, '')
-    .replace(/<iframe\b[^<]*(?:(?!<\/iframe>)<[^<]*)*<\/iframe>/gi, '')
-    .replace(/<object\b[^<]*(?:(?!<\/object>)<[^<]*)*<\/object>/gi, '')
-    .replace(/<embed\b[^<]*(?:(?!<\/embed>)<[^<]*)*<\/embed>/gi, '')
-    .replace(/<\/?[a-zA-Z][^>]*>/g, '')
+
+  let cleaned = input;
+  for (const tag of BLOCK_TAGS) {
+    cleaned = stripTagBlock(cleaned, tag);
+  }
+
+  return cleaned
+    .replace(/<\/?[a-zA-Z][^<>]{0,200}>/g, '')
     .replace(/javascript\s*:/gi, '')
-    .replace(/\bon[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, '');
+    .replace(/\bon[a-z]{1,24}\s*=\s*(?:"[^"]{0,200}"|'[^']{0,200}'|[^\s>]{1,100})/gi, '');
+}
+
+/**
+ * Records a masked PII token in the local ephemeral state dictionary.
+ *
+ * @param state Mutable masking state
+ * @param type PII category
+ * @param prefix Token prefix label
+ * @param original Raw sensitive value
+ * @param position Character offset
+ * @returns Replacement token string
+ */
+function recordToken(
+  state: MaskState,
+  type: PIIType,
+  prefix: string,
+  original: string,
+  position: number
+): string {
+  state.counts[type] += 1;
+  const token = `[${prefix}_${state.counts[type]}]`;
+  const trimmed = original.trim();
+  state.tokens.push({ token, original: trimmed, type, position });
+  state.tokenMap[token] = trimmed;
+  return token;
+}
+
+/**
+ * Masks UTR references, bank account numbers, IFSC codes, and standalone 12-18 digit UTRs.
+ *
+ * @param text Partially sanitized text
+ * @param state Mutable masking state
+ * @returns Text with banking and UTR references masked
+ */
+function redactBankingAndUtr(text: string, state: MaskState): string {
+  let out = text.replace(
+    UTR_REF_REGEX,
+    (full: string, group: string, offset: number) => {
+      const target = group || full;
+      const token = recordToken(state, 'UTR', 'UTR', target, offset);
+      return full.split(target).join(token);
+    }
+  );
+
+  out = out.replace(
+    BANK_ACC_REGEX,
+    (full: string, group: string, offset: number) => {
+      const target = group || full;
+      const token = recordToken(state, 'BANK', 'BANK', target, offset);
+      return full.split(target).join(token);
+    }
+  );
+
+  out = out.replace(IFSC_REGEX, (match: string, offset: number) =>
+    recordToken(state, 'BANK', 'IFSC', match, offset)
+  );
+
+  return out.replace(STANDALONE_UTR_REGEX, (match: string, offset: number) =>
+    recordToken(state, 'UTR', 'UTR', match, offset)
+  );
+}
+
+/**
+ * Masks Indian UPI Virtual Payment Addresses and standard email addresses.
+ *
+ * @param text Text after banking redaction
+ * @param state Mutable masking state
+ * @returns Text with UPI VPAs and emails replaced by local tokens
+ */
+function redactUpiAndEmails(text: string, state: MaskState): string {
+  const afterUpi = text.replace(UPI_REGEX, (match: string, offset: number) => {
+    if (match.startsWith('[') && match.endsWith(']')) return match;
+    return recordToken(state, 'UPI', 'UPI', match, offset);
+  });
+
+  return afterUpi.replace(EMAIL_REGEX, (match: string, offset: number) => {
+    if (match.startsWith('[') && match.endsWith(']')) return match;
+    return recordToken(state, 'EMAIL', 'EMAIL', match, offset);
+  });
+}
+
+/**
+ * Masks valid 10-digit Indian mobile numbers while preserving normal expense amounts.
+ *
+ * @param text Text after UPI and email redaction
+ * @param state Mutable masking state
+ * @returns Text with Indian phone numbers replaced by local tokens
+ */
+function redactPhoneNumbers(text: string, state: MaskState): string {
+  return text.replace(PHONE_REGEX, (match: string, offset: number) => {
+    const digitsOnly = match.replace(/\D/g, '');
+    if (digitsOnly.length < 10 || digitsOnly.length > 12) return match;
+
+    const tenDigits = digitsOnly.slice(-10);
+    if (!['6', '7', '8', '9'].includes(tenDigits[0])) return match;
+
+    return recordToken(state, 'PHONE', 'PHONE', match, offset);
+  });
 }
 
 /**
@@ -96,160 +191,37 @@ export function stripHtmlTags(input: string): string {
  */
 export function sanitizePII(input: string): PiiRedactionResult {
   const startTime = typeof performance !== 'undefined' ? performance.now() : Date.now();
+  const state: MaskState = {
+    tokens: [],
+    tokenMap: {},
+    counts: { UPI: 0, PHONE: 0, EMAIL: 0, UTR: 0, BANK: 0 },
+  };
 
   if (!input || typeof input !== 'string') {
     return {
       sanitizedText: '',
-      tokens: [],
-      tokenMap: {},
-      detectionCounts: { UPI: 0, PHONE: 0, EMAIL: 0, UTR: 0, BANK: 0 },
+      tokens: state.tokens,
+      tokenMap: state.tokenMap,
+      detectionCounts: state.counts,
       totalDetected: 0,
       redactedInMs: 0,
     };
   }
 
-  const tokens: RedactedToken[] = [];
-  const tokenMap: Record<string, string> = {};
-  const detectionCounts: Record<PIIType, number> = {
-    UPI: 0,
-    PHONE: 0,
-    EMAIL: 0,
-    UTR: 0,
-    BANK: 0,
-  };
-
-  // Step 0: Neutralize any HTML tags or XSS vectors before tokenizing
-  let workingText = stripHtmlTags(input);
-
-  // Step 1: Redact labeled UTR references, bank account numbers, IFSC codes, and standalone 12-18 digit UTRs
-  workingText = workingText.replace(
-    UTR_REF_REGEX,
-    (fullMatch: string, captureGroup: string, offset: number) => {
-      detectionCounts.UTR += 1;
-      const token = `[UTR_${detectionCounts.UTR}]`;
-      const targetValue = captureGroup || fullMatch;
-      tokens.push({
-        token,
-        original: targetValue.trim(),
-        type: 'UTR',
-        position: offset,
-      });
-      tokenMap[token] = targetValue.trim();
-      return fullMatch.replace(targetValue, token);
-    }
-  );
-
-  workingText = workingText.replace(
-    BANK_ACC_REGEX,
-    (fullMatch: string, captureGroup: string, offset: number) => {
-      detectionCounts.BANK += 1;
-      const token = `[BANK_${detectionCounts.BANK}]`;
-      const targetValue = captureGroup || fullMatch;
-      tokens.push({
-        token,
-        original: targetValue.trim(),
-        type: 'BANK',
-        position: offset,
-      });
-      tokenMap[token] = targetValue.trim();
-      return fullMatch.replace(targetValue, token);
-    }
-  );
-
-  workingText = workingText.replace(IFSC_REGEX, (match: string, offset: number) => {
-    detectionCounts.BANK += 1;
-    const token = `[IFSC_${detectionCounts.BANK}]`;
-    tokens.push({
-      token,
-      original: match,
-      type: 'BANK',
-      position: offset,
-    });
-    tokenMap[token] = match;
-    return token;
-  });
-
-  workingText = workingText.replace(STANDALONE_UTR_REGEX, (match: string, offset: number) => {
-    detectionCounts.UTR += 1;
-    const token = `[UTR_${detectionCounts.UTR}]`;
-    tokens.push({
-      token,
-      original: match,
-      type: 'UTR',
-      position: offset,
-    });
-    tokenMap[token] = match;
-    return token;
-  });
-
-  // Step 2: Redact Indian UPI IDs before email regex so VPAs are accurately classified as UPI
-  workingText = workingText.replace(UPI_REGEX, (match: string, offset: number) => {
-    if (match.startsWith('[') && match.endsWith(']')) return match;
-
-    detectionCounts.UPI += 1;
-    const token = `[UPI_${detectionCounts.UPI}]`;
-    tokens.push({
-      token,
-      original: match.trim(),
-      type: 'UPI',
-      position: offset,
-    });
-    tokenMap[token] = match.trim();
-    return token;
-  });
-
-  // Step 3: Redact standard email addresses
-  workingText = workingText.replace(EMAIL_REGEX, (match: string, offset: number) => {
-    if (match.startsWith('[') && match.endsWith(']')) return match;
-
-    detectionCounts.EMAIL += 1;
-    const token = `[EMAIL_${detectionCounts.EMAIL}]`;
-    tokens.push({
-      token,
-      original: match.trim(),
-      type: 'EMAIL',
-      position: offset,
-    });
-    tokenMap[token] = match.trim();
-    return token;
-  });
-
-  // Step 4: Redact 10-digit Indian mobile numbers (+91 / 91 / 0 / bare)
-  workingText = workingText.replace(PHONE_REGEX, (match: string, offset: number) => {
-    const digitsOnly = match.replace(/\D/g, '');
-    if (digitsOnly.length < 10 || digitsOnly.length > 12) {
-      return match;
-    }
-    const normalizedDigits = digitsOnly.slice(-10);
-    if (!['6', '7', '8', '9'].includes(normalizedDigits[0])) {
-      return match;
-    }
-
-    detectionCounts.PHONE += 1;
-    const token = `[PHONE_${detectionCounts.PHONE}]`;
-    tokens.push({
-      token,
-      original: match.trim(),
-      type: 'PHONE',
-      position: offset,
-    });
-    tokenMap[token] = match.trim();
-    return token;
-  });
+  const stripped = stripHtmlTags(input);
+  const afterBanking = redactBankingAndUtr(stripped, state);
+  const afterContacts = redactUpiAndEmails(afterBanking, state);
+  const sanitizedText = redactPhoneNumbers(afterContacts, state);
 
   const endTime = typeof performance !== 'undefined' ? performance.now() : Date.now();
   const totalDetected =
-    detectionCounts.UPI +
-    detectionCounts.PHONE +
-    detectionCounts.EMAIL +
-    detectionCounts.UTR +
-    detectionCounts.BANK;
+    state.counts.UPI + state.counts.PHONE + state.counts.EMAIL + state.counts.UTR + state.counts.BANK;
 
   return {
-    sanitizedText: workingText,
-    tokens,
-    tokenMap,
-    detectionCounts,
+    sanitizedText,
+    tokens: state.tokens,
+    tokenMap: state.tokenMap,
+    detectionCounts: state.counts,
     totalDetected,
     redactedInMs: Math.max(0.1, Math.round((endTime - startTime) * 100) / 100),
   };
@@ -272,6 +244,22 @@ export function restorePII(text: string, tokenMap: Record<string, string>): stri
 }
 
 /**
+ * Finds the first locally masked UPI token matching a specific raw line.
+ *
+ * @param line Single text line
+ * @param tokenMap Ephemeral token dictionary
+ * @returns Matching UPI VPA or undefined
+ */
+function findUpiOnLine(line: string, tokenMap: Record<string, string>): string | undefined {
+  for (const [token, upiValue] of Object.entries(tokenMap)) {
+    if (token.startsWith('[UPI_') && line.includes(upiValue)) {
+      return upiValue;
+    }
+  }
+  return undefined;
+}
+
+/**
  * Correlates locally detected UPI tokens with participant names appearing on the same line.
  * Keeps raw UPI VPAs strictly inside browser memory for local payment link generation.
  *
@@ -290,17 +278,12 @@ export function correlateParticipantUPIs(
 
   for (const participant of participants) {
     const cleanName = participant.trim().toLowerCase();
-    for (const line of lines) {
-      const lowerLine = line.toLowerCase();
-      if (lowerLine.includes(cleanName)) {
-        for (const [token, upiValue] of Object.entries(tokenMap)) {
-          if (token.startsWith('[UPI_') && line.includes(upiValue)) {
-            result[participant] = upiValue;
-            break;
-          }
-        }
-      }
-      if (result[participant]) break;
+    const matchedLine = lines.find(
+      (line) => line.toLowerCase().includes(cleanName) && Boolean(findUpiOnLine(line, tokenMap))
+    );
+    if (matchedLine) {
+      const upi = findUpiOnLine(matchedLine, tokenMap);
+      if (upi) result[participant] = upi;
     }
   }
 

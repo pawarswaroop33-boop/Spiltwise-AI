@@ -23,7 +23,7 @@ export function roundToPaise(val: number): number {
 }
 
 /**
- * Normalizes participant name for consistent lookup (case-trimmed).
+ * Normalizes participant name for consistent lookup.
  *
  * @param name Raw participant string
  * @returns Trimmed string
@@ -32,203 +32,227 @@ export function normalizeName(name: string): string {
   return name.trim();
 }
 
-/**
- * Internal debtor/creditor balance tuple for the greedy heap/sort queue.
- */
 interface BalanceNode {
   name: string;
-  amountPaise: number; // integer paise
+  amountPaise: number;
+}
+
+interface LedgerAccumulator {
+  balancesMap: Map<string, ParticipantBalance>;
+  paidPaiseMap: Map<string, number>;
+  consumedPaiseMap: Map<string, number>;
+  seenSignatures: Map<string, number>;
+  anomalies: DisputeAnomaly[];
+  totalTripCostPaise: number;
 }
 
 /**
- * Stage 3 — Minimum-Cash-Flow Graph Settlement Engine.
+ * Collects distinct normalized participant names from master roster and expense items.
  *
- * Mathematical Complexity:
- * - Time Complexity: O(E + N log N)
- *   where E is the number of expense items and N is the number of distinct participants.
- *   1. Net balance computation across all expenses: O(E * K) where K <= N is average split size.
- *   2. Splitting into debtors and creditors: O(N).
- *   3. Greedy cash-flow settlement: In each iteration, at least one participant (debtor or creditor)
- *      has their balance completely zeroed out. Thus, at most N-1 transactions are generated.
- *      Sorting/priority maintenance per step yields O(N log N) total settlement operations.
- * - Space Complexity: O(N) to store participant ledger nodes and output transactions.
- *
- * Integer-Paise Guarantee:
- * Uses pure integer paise arithmetic (1 INR = 100 Paise) to eliminate floating-point precision drift,
- * guaranteeing ∑ paid === ∑ fairShare with 0.00 paise residual.
- *
- * @param expenses List of parsed and validated expense items
- * @param participants Master list of group participants
- * @param participantUPIs Optional map of participant names to UPI IDs (for payment links)
- * @returns Fully audited settlement result with minimal transfers and per-person breakdown.
+ * @param expenses Expense item list
+ * @param participants Master participant roster
+ * @returns Deduplicated array of participant names
  */
-export function simplifySettlementGraph(
+function collectAllParticipants(
   expenses: ExpenseItem[],
-  participants: string[],
-  participantUPIs: Record<string, string> = {}
-): SettlementResult {
-  const startTime = typeof performance !== 'undefined' ? performance.now() : Date.now();
+  participants: string[]
+): string[] {
+  const set = new Set<string>();
+  for (const p of participants) {
+    if (p.trim()) set.add(normalizeName(p));
+  }
+  for (const exp of expenses) {
+    if (exp.paidBy.trim()) set.add(normalizeName(exp.paidBy));
+    for (const member of exp.splitBetween) {
+      if (member.trim()) set.add(normalizeName(member));
+    }
+  }
+  return Array.from(set);
+}
 
-  const anomalies: DisputeAnomaly[] = [];
-  const participantSet = new Set<string>();
+/**
+ * Ensures a participant entry exists in all ledger maps.
+ *
+ * @param name Normalized participant name
+ * @param ledger Mutable ledger accumulator
+ * @returns ParticipantBalance record
+ */
+function ensureParticipant(
+  name: string,
+  ledger: LedgerAccumulator
+): ParticipantBalance {
+  const existing = ledger.balancesMap.get(name);
+  if (existing) return existing;
 
-  // Ensure all registered participants are in the set
-  participants.forEach((p) => {
-    if (p.trim()) participantSet.add(normalizeName(p));
-  });
+  const node: ParticipantBalance = {
+    name,
+    totalPaid: 0,
+    totalConsumed: 0,
+    netBalance: 0,
+    expensesPaid: [],
+    expensesShared: [],
+  };
+  ledger.balancesMap.set(name, node);
+  ledger.paidPaiseMap.set(name, 0);
+  ledger.consumedPaiseMap.set(name, 0);
+  return node;
+}
 
-  // Also collect any participants mentioned in expenses
-  expenses.forEach((exp) => {
-    if (exp.paidBy.trim()) participantSet.add(normalizeName(exp.paidBy));
-    exp.splitBetween.forEach((p) => {
-      if (p.trim()) participantSet.add(normalizeName(p));
+/**
+ * Initializes Map-based integer-paise ledger structures for O(1) lookups.
+ *
+ * @param allParticipants Deduplicated participant names
+ * @returns Initialized LedgerAccumulator
+ */
+function initializeLedger(allParticipants: string[]): LedgerAccumulator {
+  const ledger: LedgerAccumulator = {
+    balancesMap: new Map<string, ParticipantBalance>(),
+    paidPaiseMap: new Map<string, number>(),
+    consumedPaiseMap: new Map<string, number>(),
+    seenSignatures: new Map<string, number>(),
+    anomalies: [],
+    totalTripCostPaise: 0,
+  };
+
+  for (const name of allParticipants) {
+    ensureParticipant(name, ledger);
+  }
+  return ledger;
+}
+
+/**
+ * Checks and flags potential duplicate expense items by signature.
+ *
+ * @param expense Expense item
+ * @param payer Normalized payer name
+ * @param amountPaise Integer paise amount
+ * @param index Item index
+ * @param ledger Mutable ledger accumulator
+ */
+function checkDuplicateExpense(
+  expense: ExpenseItem,
+  payer: string,
+  amountPaise: number,
+  index: number,
+  ledger: LedgerAccumulator
+): void {
+  const sig = `${payer.toLowerCase()}_${amountPaise}_${expense.description.trim().toLowerCase().slice(0, 15)}`;
+  if (ledger.seenSignatures.has(sig)) {
+    ledger.anomalies.push({
+      id: `anomaly-dup-${index}`,
+      type: 'warning',
+      title: 'Possible Duplicate Expense',
+      message: `"${expense.description}" (₹${expense.amount} paid by ${payer}) appears identical to an earlier item.`,
+      severity: 'medium',
+      affectedParticipants: [payer],
+      itemIndex: index,
+    });
+  } else {
+    ledger.seenSignatures.set(sig, index);
+  }
+}
+
+/**
+ * Splits an integer-paise amount equally across consumers, distributing residual paise deterministically.
+ *
+ * @param consumers Non-empty consumer names
+ * @param amountPaise Total item cost in integer paise
+ * @param expense Source expense item
+ * @param ledger Mutable ledger accumulator
+ */
+function distributeSharePaise(
+  consumers: string[],
+  amountPaise: number,
+  expense: ExpenseItem,
+  ledger: LedgerAccumulator
+): void {
+  const baseSharePaise = Math.floor(amountPaise / consumers.length);
+  const residualPaise = amountPaise - baseSharePaise * consumers.length;
+
+  consumers.forEach((consumer, idx) => {
+    const consumerNode = ensureParticipant(consumer, ledger);
+    const personSharePaise = baseSharePaise + (idx < residualPaise ? 1 : 0);
+    const current = ledger.consumedPaiseMap.get(consumer) ?? 0;
+
+    ledger.consumedPaiseMap.set(consumer, current + personSharePaise);
+    consumerNode.expensesShared.push({
+      expense,
+      shareAmount: personSharePaise / 100,
     });
   });
+}
 
-  const allParticipants = Array.from(participantSet);
-  const algorithmSteps: string[] = [];
+/**
+ * Accumulates a single expense item into the integer-paise ledger.
+ *
+ * @param expense Expense item
+ * @param index Item index
+ * @param ledger Mutable ledger accumulator
+ */
+function accumulateExpense(
+  expense: ExpenseItem,
+  index: number,
+  ledger: LedgerAccumulator
+): void {
+  const payer = normalizeName(expense.paidBy);
+  const amountPaise = Math.round(expense.amount * 100);
 
-  algorithmSteps.push(
-    `Initialized graph ledger with ${allParticipants.length} distinct participants and ${expenses.length} expense items.`
-  );
-
-  // Initialize per-person balances Map for O(1) lookups
-  const balancesMap = new Map<string, ParticipantBalance>();
-  const paidPaiseMap = new Map<string, number>();
-  const consumedPaiseMap = new Map<string, number>();
-
-  allParticipants.forEach((name) => {
-    balancesMap.set(name, {
-      name,
-      totalPaid: 0,
-      totalConsumed: 0,
-      netBalance: 0,
-      expensesPaid: [],
-      expensesShared: [],
+  if (amountPaise <= 0) {
+    ledger.anomalies.push({
+      id: `anomaly-zero-${index}`,
+      type: 'warning',
+      title: 'Zero or Negative Amount',
+      message: `Expense "${expense.description}" has invalid amount ₹${expense.amount}. Skipped in calculation.`,
+      severity: 'medium',
+      itemIndex: index,
     });
-    paidPaiseMap.set(name, 0);
-    consumedPaiseMap.set(name, 0);
-  });
+    return;
+  }
 
-  // Track duplicates and total trip cost in integer paise
-  let totalTripCostPaise = 0;
-  const seenExpenseSignatures = new Map<string, number>();
+  ledger.totalTripCostPaise += amountPaise;
+  checkDuplicateExpense(expense, payer, amountPaise, index, ledger);
 
-  // Step 1: Accumulate paid amounts and consumed shares with integer paise precision
-  expenses.forEach((expense, index) => {
-    const payer = normalizeName(expense.paidBy);
-    const amountPaise = Math.round(expense.amount * 100);
+  const payerNode = ensureParticipant(payer, ledger);
+  ledger.paidPaiseMap.set(payer, (ledger.paidPaiseMap.get(payer) ?? 0) + amountPaise);
+  payerNode.expensesPaid.push(expense);
 
-    if (amountPaise <= 0) {
-      anomalies.push({
-        id: `anomaly-zero-${index}`,
-        type: 'warning',
-        title: 'Zero or Negative Amount',
-        message: `Expense "${expense.description}" has invalid amount ₹${expense.amount}. Skipped in calculation.`,
-        severity: 'medium',
-        itemIndex: index,
-      });
-      return;
-    }
-
-    totalTripCostPaise += amountPaise;
-
-    // Duplicate detection: identical payer, amount, and similar description
-    const signature = `${payer.toLowerCase()}_${amountPaise}_${expense.description.trim().toLowerCase().slice(0, 15)}`;
-    if (seenExpenseSignatures.has(signature)) {
-      anomalies.push({
-        id: `anomaly-dup-${index}`,
-        type: 'warning',
-        title: 'Possible Duplicate Expense',
-        message: `"${expense.description}" (₹${expense.amount} paid by ${payer}) appears identical to an earlier item.`,
-        severity: 'medium',
-        affectedParticipants: [payer],
-        itemIndex: index,
-      });
-    } else {
-      seenExpenseSignatures.set(signature, index);
-    }
-
-    // Validate payer existence in Map
-    let payerNode = balancesMap.get(payer);
-    if (!payerNode) {
-      payerNode = {
-        name: payer,
-        totalPaid: 0,
-        totalConsumed: 0,
-        netBalance: 0,
-        expensesPaid: [],
-        expensesShared: [],
-      };
-      balancesMap.set(payer, payerNode);
-      paidPaiseMap.set(payer, 0);
-      consumedPaiseMap.set(payer, 0);
-    }
-
-    paidPaiseMap.set(payer, (paidPaiseMap.get(payer) || 0) + amountPaise);
-    payerNode.expensesPaid.push(expense);
-
-    // Validate split consumers
-    const consumers = expense.splitBetween
-      .map(normalizeName)
-      .filter((c) => c.length > 0);
-
-    if (consumers.length === 0) {
-      anomalies.push({
-        id: `anomaly-nosplit-${index}`,
-        type: 'dispute',
-        title: 'Empty Split Group',
-        message: `Expense "${expense.description}" has no participants listed to share the cost. Assigned 100% to payer ${payer}.`,
-        severity: 'high',
-        affectedParticipants: [payer],
-        itemIndex: index,
-      });
-      consumedPaiseMap.set(payer, (consumedPaiseMap.get(payer) || 0) + amountPaise);
-      payerNode.expensesShared.push({ expense, shareAmount: expense.amount });
-      return;
-    }
-
-    // Exact division into integer paise with residual distribution
-    const shareCount = consumers.length;
-    const baseSharePaise = Math.floor(amountPaise / shareCount);
-    let residualPaise = amountPaise - baseSharePaise * shareCount;
-
-    consumers.forEach((consumer, cIndex) => {
-      let consumerNode = balancesMap.get(consumer);
-      if (!consumerNode) {
-        consumerNode = {
-          name: consumer,
-          totalPaid: 0,
-          totalConsumed: 0,
-          netBalance: 0,
-          expensesPaid: [],
-          expensesShared: [],
-        };
-        balancesMap.set(consumer, consumerNode);
-        paidPaiseMap.set(consumer, 0);
-        consumedPaiseMap.set(consumer, 0);
-      }
-
-      // Distribute residual 1 paisa to the first residualPaise participants
-      const extraPaise = cIndex < residualPaise ? 1 : 0;
-      const personSharePaise = baseSharePaise + extraPaise;
-
-      consumedPaiseMap.set(consumer, (consumedPaiseMap.get(consumer) || 0) + personSharePaise);
-      consumerNode.expensesShared.push({
-        expense,
-        shareAmount: personSharePaise / 100,
-      });
+  const consumers = expense.splitBetween.map(normalizeName).filter((c) => c.length > 0);
+  if (consumers.length === 0) {
+    ledger.anomalies.push({
+      id: `anomaly-nosplit-${index}`,
+      type: 'dispute',
+      title: 'Empty Split Group',
+      message: `Expense "${expense.description}" has no participants listed to share the cost. Assigned 100% to payer ${payer}.`,
+      severity: 'high',
+      affectedParticipants: [payer],
+      itemIndex: index,
     });
-  });
+    ledger.consumedPaiseMap.set(payer, (ledger.consumedPaiseMap.get(payer) ?? 0) + amountPaise);
+    payerNode.expensesShared.push({ expense, shareAmount: expense.amount });
+    return;
+  }
 
-  // Calculate Net Balances in integer paise and convert back to decimal INR
+  distributeSharePaise(consumers, amountPaise, expense, ledger);
+}
+
+/**
+ * Finalizes per-person balances and partitions non-zero accounts into creditors and debtors.
+ *
+ * @param ledger Accumulated integer-paise ledger
+ * @returns Record of ParticipantBalance plus creditor and debtor arrays
+ */
+function partitionNetBalances(ledger: LedgerAccumulator): {
+  balances: Record<string, ParticipantBalance>;
+  creditors: BalanceNode[];
+  debtors: BalanceNode[];
+} {
   const balances: Record<string, ParticipantBalance> = {};
   const creditors: BalanceNode[] = [];
   const debtors: BalanceNode[] = [];
 
-  balancesMap.forEach((node, name) => {
-    const paidPaise = paidPaiseMap.get(name) || 0;
-    const consumedPaise = consumedPaiseMap.get(name) || 0;
+  ledger.balancesMap.forEach((node, name) => {
+    const paidPaise = ledger.paidPaiseMap.get(name) ?? 0;
+    const consumedPaise = ledger.consumedPaiseMap.get(name) ?? 0;
     const netPaise = paidPaise - consumedPaise;
 
     node.totalPaid = paidPaise / 100;
@@ -236,27 +260,54 @@ export function simplifySettlementGraph(
     node.netBalance = netPaise / 100;
     balances[name] = node;
 
-    if (netPaise > 0) {
-      creditors.push({ name, amountPaise: netPaise });
-    } else if (netPaise < 0) {
-      debtors.push({ name, amountPaise: Math.abs(netPaise) });
-    }
+    if (netPaise > 0) creditors.push({ name, amountPaise: netPaise });
+    else if (netPaise < 0) debtors.push({ name, amountPaise: Math.abs(netPaise) });
   });
 
-  const totalTripCost = totalTripCostPaise / 100;
-  const theoreticalMaxTransfers = Math.max(
-    1,
-    Math.round((allParticipants.length * (allParticipants.length - 1)) / 2)
-  );
+  return { balances, creditors, debtors };
+}
 
-  algorithmSteps.push(
-    `Calculated net balances for ${allParticipants.length} people. Total trip expenditure: ₹${totalTripCost.toFixed(2)}.`
-  );
-  algorithmSteps.push(
-    `Identified ${creditors.length} net creditors and ${debtors.length} net debtors. Theoretical un-optimized pairwise transfers: up to ${theoreticalMaxTransfers}.`
-  );
+/**
+ * Creates a single bilateral SettlementTransfer with an optional safe UPI deep link.
+ *
+ * @param id Transfer identifier
+ * @param from Debtor name
+ * @param to Creditor name
+ * @param settlePaise Transfer amount in integer paise
+ * @param upiId Optional creditor UPI VPA
+ * @returns SettlementTransfer object
+ */
+function createTransferRecord(
+  id: string,
+  from: string,
+  to: string,
+  settlePaise: number,
+  upiId?: string
+): SettlementTransfer {
+  const amount = settlePaise / 100;
+  const note = encodeURIComponent(`SplitFair settlement to ${to}`);
+  const upiLink = upiId
+    ? `upi://pay?pa=${encodeURIComponent(upiId)}&pn=${encodeURIComponent(to)}&am=${amount.toFixed(2)}&cu=INR&tn=${note}`
+    : undefined;
 
-  // Step 3: Greedy Minimum-Cash-Flow reduction (O(N log N)) using integer paise
+  return { id, from, to, amount, upiLink, toUpiId: upiId };
+}
+
+/**
+ * Runs the O(N log N) greedy Minimum-Cash-Flow settlement loop over integer paise.
+ *
+ * @param creditors Positive-balance nodes
+ * @param debtors Negative-balance nodes
+ * @param participantUPIs Optional UPI map
+ * @param algorithmSteps Trace log accumulator
+ * @returns Optimal bilateral transfers (at most N - 1)
+ */
+function solveGreedyTransfers(
+  creditors: BalanceNode[],
+  debtors: BalanceNode[],
+  participantUPIs: Record<string, string>,
+  algorithmSteps: string[]
+): SettlementTransfer[] {
   const transfers: SettlementTransfer[] = [];
   let transferId = 1;
 
@@ -266,54 +317,72 @@ export function simplifySettlementGraph(
 
     const maxCreditor = creditors[0];
     const maxDebtor = debtors[0];
-
     const settlePaise = Math.min(maxCreditor.amountPaise, maxDebtor.amountPaise);
 
     if (settlePaise > 0) {
-      const settleAmount = settlePaise / 100;
-      const upiId = participantUPIs[maxCreditor.name];
-      const encodedName = encodeURIComponent(maxCreditor.name);
-      const note = encodeURIComponent(`SplitFair settlement to ${maxCreditor.name}`);
-      const upiLink = upiId
-        ? `upi://pay?pa=${encodeURIComponent(upiId)}&pn=${encodedName}&am=${settleAmount.toFixed(2)}&cu=INR&tn=${note}`
-        : undefined;
-
-      transfers.push({
-        id: `tx-${transferId++}`,
-        from: maxDebtor.name,
-        to: maxCreditor.name,
-        amount: settleAmount,
-        upiLink,
-        toUpiId: upiId,
-      });
-
-      algorithmSteps.push(
-        `Settled ₹${settleAmount.toFixed(2)}: ${maxDebtor.name} pays ${maxCreditor.name}.`
+      const tx = createTransferRecord(
+        `tx-${transferId++}`,
+        maxDebtor.name,
+        maxCreditor.name,
+        settlePaise,
+        participantUPIs[maxCreditor.name]
       );
+      transfers.push(tx);
+      algorithmSteps.push(`Settled ₹${tx.amount.toFixed(2)}: ${tx.from} pays ${tx.to}.`);
     }
 
     maxCreditor.amountPaise -= settlePaise;
     maxDebtor.amountPaise -= settlePaise;
-
-    if (maxCreditor.amountPaise === 0) {
-      creditors.shift();
-    }
-    if (maxDebtor.amountPaise === 0) {
-      debtors.shift();
-    }
+    if (maxCreditor.amountPaise === 0) creditors.shift();
+    if (maxDebtor.amountPaise === 0) debtors.shift();
   }
 
+  return transfers;
+}
+
+/**
+ * Stage 3 — Minimum-Cash-Flow Graph Settlement Engine.
+ * Complexity: O(E * K + N log N) time, O(N) space, integer-paise arithmetic.
+ *
+ * @param expenses List of parsed and validated expense items
+ * @param participants Master list of group participants
+ * @param participantUPIs Optional map of participant names to UPI IDs
+ * @returns Fully audited settlement result with minimal transfers and per-person breakdown
+ */
+export function simplifySettlementGraph(
+  expenses: ExpenseItem[],
+  participants: string[],
+  participantUPIs: Record<string, string> = {}
+): SettlementResult {
+  const startTime = typeof performance !== 'undefined' ? performance.now() : Date.now();
+  const allParticipants = collectAllParticipants(expenses, participants);
+  const ledger = initializeLedger(allParticipants);
+
+  expenses.forEach((exp, idx) => accumulateExpense(exp, idx, ledger));
+  const { balances, creditors, debtors } = partitionNetBalances(ledger);
+
+  const totalTripCost = ledger.totalTripCostPaise / 100;
+  const theoreticalMaxTransfers = Math.max(
+    1,
+    Math.round((allParticipants.length * (allParticipants.length - 1)) / 2)
+  );
+
+  const algorithmSteps: string[] = [
+    `Initialized graph ledger with ${allParticipants.length} distinct participants and ${expenses.length} expense items.`,
+    `Calculated net balances for ${allParticipants.length} people. Total trip expenditure: ₹${totalTripCost.toFixed(2)}.`,
+    `Identified ${creditors.length} net creditors and ${debtors.length} net debtors. Theoretical un-optimized pairwise transfers: up to ${theoreticalMaxTransfers}.`,
+  ];
+
+  const transfers = solveGreedyTransfers(creditors, debtors, participantUPIs, algorithmSteps);
   const endTime = typeof performance !== 'undefined' ? performance.now() : Date.now();
   const computationTimeMs = Math.max(0.1, Math.round((endTime - startTime) * 100) / 100);
-
-  const simplifiedCount = transfers.length;
   const reductionPercentage =
     theoreticalMaxTransfers > 0
-      ? Math.round(((theoreticalMaxTransfers - simplifiedCount) / theoreticalMaxTransfers) * 100)
+      ? Math.round(((theoreticalMaxTransfers - transfers.length) / theoreticalMaxTransfers) * 100)
       : 0;
 
   algorithmSteps.push(
-    `Optimization complete in ${computationTimeMs}ms. Reduced to ${simplifiedCount} minimal transfers (${reductionPercentage}% reduction).`
+    `Optimization complete in ${computationTimeMs}ms. Reduced to ${transfers.length} minimal transfers (${reductionPercentage}% reduction).`
   );
 
   return {
@@ -321,12 +390,24 @@ export function simplifySettlementGraph(
     balances,
     totalTripCost,
     theoreticalMaxTransfers,
-    simplifiedTransfersCount: simplifiedCount,
+    simplifiedTransfersCount: transfers.length,
     reductionPercentage: Math.max(0, reductionPercentage),
     algorithmSteps,
     computationTimeMs,
-    anomalies,
+    anomalies: ledger.anomalies,
   };
+}
+
+/**
+ * Formats a single participant ledger line for the WhatsApp settlement report.
+ *
+ * @param audit Participant balance summary
+ * @returns Formatted bullet line
+ */
+function formatLedgerLine(audit: ParticipantBalance): string {
+  const statusText =
+    audit.netBalance > 0.01 ? 'Receives' : audit.netBalance < -0.01 ? 'Owes' : 'Settled';
+  return `• *${audit.name}*: Paid ₹${audit.totalPaid.toFixed(2)} | Share ₹${audit.totalConsumed.toFixed(2)} | *${statusText} ₹${Math.abs(audit.netBalance).toFixed(2)}*`;
 }
 
 /**
@@ -346,43 +427,26 @@ export function generateWhatsAppSummary(
     year: 'numeric',
   });
 
-  const lines: string[] = [
+  const transferLines =
+    result.transfers.length === 0
+      ? ['✨ All balances are completely settled! No pending dues.']
+      : result.transfers.map((tx, idx) => {
+          const upiNote = tx.toUpiId ? ` (UPI: ${tx.toUpiId})` : '';
+          return `${idx + 1}. *${tx.from}* ➡️ *${tx.to}*: *₹${tx.amount.toLocaleString('en-IN', { minimumFractionDigits: 2 })}*${upiNote}`;
+        });
+
+  return [
     `*⚡ SplitFair AI Settlement Report: ${tripTitle || 'Group Trip'}*`,
     `📅 Date: ${dateStr}`,
     `💰 Total Expenses: *₹${result.totalTripCost.toLocaleString('en-IN', { minimumFractionDigits: 2 })}*`,
     `📉 Graph Optimization: ${result.simplifiedTransfersCount} transfers (reduced from ${result.theoreticalMaxTransfers})`,
     '',
     `*📋 WHO PAYS WHOM:*`,
-  ];
-
-  if (result.transfers.length === 0) {
-    lines.push('✨ All balances are completely settled! No pending dues.');
-  } else {
-    result.transfers.forEach((tx, idx) => {
-      const upiNote = tx.toUpiId ? ` (UPI: ${tx.toUpiId})` : '';
-      lines.push(
-        `${idx + 1}. *${tx.from}* ➡️ *${tx.to}*: *₹${tx.amount.toLocaleString('en-IN', { minimumFractionDigits: 2 })}*${upiNote}`
-      );
-    });
-  }
-
-  lines.push('');
-  lines.push(`*📊 PER-PERSON NET LEDGER:*`);
-
-  Object.values(result.balances).forEach((b) => {
-    let statusText = 'Settled';
-    if (b.netBalance > 0.01) {
-      statusText = 'Receives';
-    } else if (b.netBalance < -0.01) {
-      statusText = 'Owes';
-    }
-    lines.push(
-      `• *${b.name}*: Paid ₹${b.totalPaid.toFixed(2)} | Share ₹${b.totalConsumed.toFixed(2)} | *${statusText} ₹${Math.abs(b.netBalance).toFixed(2)}*`
-    );
-  });
-
-  lines.push('');
-  lines.push(`_Generated autonomously by SplitFair AI (Zero-Leak PII Shield + O(N log N) Graph)_`);
-
-  return lines.join('\n');
+    ...transferLines,
+    '',
+    `*📊 PER-PERSON NET LEDGER:*`,
+    ...Object.values(result.balances).map(formatLedgerLine),
+    '',
+    `_Generated autonomously by SplitFair AI (Zero-Leak PII Shield + O(N log N) Graph)_`,
+  ].join('\n');
 }

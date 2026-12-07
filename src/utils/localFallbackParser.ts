@@ -10,126 +10,103 @@ import {
   ParsedExpenseGroup,
 } from '../types/expense.ts';
 
+const CATEGORY_KEYWORDS: ReadonlyArray<readonly [ExpenseCategory, ReadonlyArray<string>]> = [
+  [
+    'Entertainment',
+    ['water sports', 'scuba', 'club', 'movie', 'entry', 'ticket', 'party', 'games', 'bowling'],
+  ],
+  ['Stay', ['hotel', 'airbnb', 'resort', 'stay', 'rent', 'room']],
+  [
+    'Travel',
+    ['cab', 'uber', 'ola', 'scooty', 'petrol', 'fuel', 'flight', 'train', 'bus', 'metro', 'auto', 'toll'],
+  ],
+  [
+    'Food',
+    [
+      'food', 'dinner', 'lunch', 'breakfast', 'pizza', 'burger', 'paneer',
+      'biryani', 'shack', 'drinks', 'beer', 'cafe', 'snack', 'chai', 'coffee',
+    ],
+  ],
+  ['Groceries', ['grocery', 'groceries', 'milk', 'vegetables', 'supermarket', 'ration']],
+  [
+    'Utilities',
+    ['wifi', 'electricity', 'water bill', 'water charge', 'gas', 'maid', 'cook', 'maintenance', 'bill'],
+  ],
+];
+
+const KNOWN_NAMES = new Set<string>([
+  'arjun', 'priya', 'rahul', 'sneha', 'vikram', 'rohan', 'ananya',
+  'kabir', 'divya', 'aman', 'tanvi', 'kunal', 'riya', 'aditya',
+  'pooja', 'varun', 'neha', 'karan', 'shreya', 'amit', 'deepa',
+  'siddharth', 'meera', 'gaurav', 'rishi', 'tarun', 'mohit', 'shubham',
+  'alice', 'bob', 'charlie',
+]);
+
+const TITLE_HINTS = ['trip', 'flat', 'bills', 'expense', 'outing', 'tour'] as const;
+
+// Bounded linear-time line patterns (prevent ReDoS)
+const PATTERN_PAID_FOR =
+  /^([A-Za-z]{1,40})\s+(?:has\s+)?paid\s+(?:INR|Rs\.?|₹)?\s*([\d,]{1,12}(?:\.\d{1,2})?)\s+(?:for|towards|on)\s+([^(]{1,120})(?:\(([^)]{0,120})\))?/i;
+const PATTERN_PAID_BY =
+  /^([^\n]{1,120}?)\s+(?:INR|Rs\.?|₹)?\s*([\d,]{1,12}(?:\.\d{1,2})?)\s+paid\s+by\s+([A-Za-z]{1,40})(?:\(([^)]{0,120})\))?/i;
+const PATTERN_COLON =
+  /^([A-Za-z]{1,40})\s*[:\-]\s*(?:INR|Rs\.?|₹)?\s*([\d,]{1,12}(?:\.\d{1,2})?)\s+(?:for\s+)?([^(]{1,120})(?:\(([^)]{0,120})\))?/i;
+const PATTERN_DASHED =
+  /^([A-Za-z\s]{1,60})\s*[-:]\s*(?:INR|Rs\.?|₹)?\s*([\d,]{1,12}(?:\.\d{1,2})?)\s*[-:]\s*([A-Za-z]{1,40})(?:\(([^)]{0,120})\))?/i;
+const AMOUNT_SEARCH_PATTERN = /(?:INR|Rs\.?|₹)?\s*([\d,]{1,12}(?:\.\d{1,2})?)/g;
+
+interface ExtractedLineFields {
+  payer: string;
+  amount: number;
+  description: string;
+  ruleText: string;
+}
+
 /**
- * Categorizes an expense based on keywords in its description.
+ * Categorizes an expense based on a deterministic keyword lookup table.
+ *
+ * @param description Expense item description
+ * @returns Matching ExpenseCategory
  */
 function inferCategory(description: string): ExpenseCategory {
-  const d = description.toLowerCase();
-
-  // Entertainment checked first to avoid conflicts with 'water' in water sports
-  if (
-    d.includes('water sports') ||
-    d.includes('scuba') ||
-    d.includes('club') ||
-    d.includes('movie') ||
-    d.includes('entry') ||
-    d.includes('ticket') ||
-    d.includes('party') ||
-    d.includes('games') ||
-    d.includes('bowling')
-  ) {
-    return 'Entertainment';
+  const lower = description.toLowerCase();
+  for (const [category, keywords] of CATEGORY_KEYWORDS) {
+    if (keywords.some((kw) => lower.includes(kw))) {
+      return category;
+    }
   }
-
-  if (
-    d.includes('hotel') ||
-    d.includes('airbnb') ||
-    d.includes('resort') ||
-    d.includes('stay') ||
-    d.includes('rent') ||
-    d.includes('room')
-  ) {
-    return 'Stay';
-  }
-
-  if (
-    d.includes('cab') ||
-    d.includes('uber') ||
-    d.includes('ola') ||
-    d.includes('scooty') ||
-    d.includes('petrol') ||
-    d.includes('fuel') ||
-    d.includes('flight') ||
-    d.includes('train') ||
-    d.includes('bus') ||
-    d.includes('metro') ||
-    d.includes('auto') ||
-    d.includes('toll')
-  ) {
-    return 'Travel';
-  }
-
-  if (
-    d.includes('food') ||
-    d.includes('dinner') ||
-    d.includes('lunch') ||
-    d.includes('breakfast') ||
-    d.includes('pizza') ||
-    d.includes('burger') ||
-    d.includes('paneer') ||
-    d.includes('biryani') ||
-    d.includes('shack') ||
-    d.includes('drinks') ||
-    d.includes('beer') ||
-    d.includes('cafe') ||
-    d.includes('snack') ||
-    d.includes('chai') ||
-    d.includes('coffee')
-  ) {
-    return 'Food';
-  }
-
-  if (
-    d.includes('grocery') ||
-    d.includes('groceries') ||
-    d.includes('milk') ||
-    d.includes('vegetables') ||
-    d.includes('supermarket') ||
-    d.includes('ration')
-  ) {
-    return 'Groceries';
-  }
-
-  if (
-    d.includes('wifi') ||
-    d.includes('electricity') ||
-    d.includes('water bill') ||
-    d.includes('water charge') ||
-    d.includes('gas') ||
-    d.includes('maid') ||
-    d.includes('cook') ||
-    d.includes('maintenance') ||
-    d.includes('bill')
-  ) {
-    return 'Utilities';
-  }
-
   return 'Other';
 }
 
 /**
- * Extracts a clean title from the first lines of text.
+ * Capitalizes a participant name consistently.
+ *
+ * @param raw Raw name token
+ * @returns Capitalized name string
+ */
+function capitalizeName(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return '';
+  return trimmed.charAt(0).toUpperCase() + trimmed.slice(1).toLowerCase();
+}
+
+/**
+ * Extracts a clean group title from the opening line of raw expense notes.
+ *
+ * @param text Raw expense text
+ * @returns Human-friendly trip or group title
  */
 function extractTitle(text: string): string {
-  const lines = text
+  const firstLine = text
     .split(/\r?\n/)
-    .map((l) => l.trim())
-    .filter((l) => l.length > 0);
+    .map((line) => line.trim())
+    .find((line) => line.length > 0);
 
-  if (lines.length === 0) return 'Group Expenses';
+  if (!firstLine) return 'Group Expenses';
 
-  const firstLine = lines[0];
-  if (
-    firstLine.length < 60 &&
-    !firstLine.match(/\b\d{3,6}\b/) &&
-    (firstLine.toLowerCase().includes('trip') ||
-      firstLine.toLowerCase().includes('flat') ||
-      firstLine.toLowerCase().includes('bills') ||
-      firstLine.toLowerCase().includes('expense') ||
-      firstLine.toLowerCase().includes('outing') ||
-      firstLine.toLowerCase().includes('tour') ||
-      firstLine.endsWith(':'))
-  ) {
+  const lower = firstLine.toLowerCase();
+  const hasHint = TITLE_HINTS.some((hint) => lower.includes(hint)) || firstLine.endsWith(':');
+  if (firstLine.length < 60 && !/\b\d{3,6}\b/.test(firstLine) && hasHint) {
     return firstLine.replace(/[:*#\-]/g, '').trim();
   }
 
@@ -137,28 +114,29 @@ function extractTitle(text: string): string {
 }
 
 /**
- * Cleans WhatsApp or timestamp prefixes and bullet list markers from a line.
+ * Strips WhatsApp timestamps and leading list bullets from a single line.
+ *
+ * @param line Raw line string
+ * @returns Normalized line text
  */
 function cleanLinePrefix(line: string): string {
-  let cleaned = line.trim();
-
-  // Strip leading list bullets, hyphens, or numbers
-  cleaned = cleaned.replace(/^[-*•\d+.)\]]+\s*/, '');
-
-  // Strip WhatsApp message headers with date and time: [12/04/24, 8:30 PM] or 12/04/24 20:30 -
-  cleaned = cleaned.replace(/^\[?\d{1,2}[\/\-\.]\d{1,2}[\/\-\.]\d{2,4}[,\s]+\d{1,2}:\d{2}(?::\d{2})?(?:\s*[AaPp][Mm])?\]?\s*[:-]?\s*/, '');
-
-  // Strip time-only brackets like [8:30 PM]
-  cleaned = cleaned.replace(/^\[\d{1,2}:\d{2}(?::\d{2})?\s*(?:[AaPp][Mm])?\]\s*[:-]?\s*/, '');
-
-  // Strip again in case of nested markers
-  cleaned = cleaned.replace(/^[-*•\d+.)\]]+\s*/, '');
-
-  return cleaned.trim();
+  return line
+    .trim()
+    .replace(/^[-*•\d+.)\]]{1,12}\s*/, '')
+    .replace(
+      /^\[?\d{1,2}[\/\-\.]\d{1,2}[\/\-\.]\d{2,4}[,\s]+\d{1,2}:\d{2}(?::\d{2})?(?:\s*[AaPp][Mm])?\]?\s*[:-]?\s*/,
+      ''
+    )
+    .replace(/^\[\d{1,2}:\d{2}(?::\d{2})?\s*(?:[AaPp][Mm])?\]\s*[:-]?\s*/, '')
+    .replace(/^[-*•\d+.)\]]{1,12}\s*/, '')
+    .trim();
 }
 
 /**
- * Helper to split comma, ampersand, or 'and' separated names.
+ * Splits comma-, ampersand-, or 'and'-separated participant names.
+ *
+ * @param raw Raw names list substring
+ * @returns Trimmed non-empty names
  */
 function splitNames(raw: string): string[] {
   return raw
@@ -168,199 +146,246 @@ function splitNames(raw: string): string[] {
 }
 
 /**
- * Stage 2 Deterministic Fallback Parser:
- * Autonomously parses expenses, payers, INR amounts, and conditional rules
- * using robust regex pattern matching without external API dependencies.
+ * Collects recognized participant names appearing anywhere in the input lines.
+ *
+ * @param lines Split input lines
+ * @returns Set of capitalized participant names
  */
-export function parseExpensesLocally(rawText: string): ParsedExpenseGroup {
-  const startTime = typeof performance !== 'undefined' ? performance.now() : Date.now();
-
-  const title = extractTitle(rawText);
-  const anomalies: DisputeAnomaly[] = [];
-  const discoveredParticipants = new Set<string>();
-  const expenseItems: ExpenseItem[] = [];
-
-  const lines = rawText.split(/\r?\n/);
-
-  const KNOWN_NAMES = [
-    'arjun', 'priya', 'rahul', 'sneha', 'vikram', 'rohan', 'ananya',
-    'kabir', 'divya', 'aman', 'tanvi', 'kunal', 'riya', 'aditya',
-    'pooja', 'varun', 'neha', 'karan', 'shreya', 'amit', 'deepa',
-    'siddharth', 'meera', 'gaurav', 'rishi', 'tarun', 'mohit', 'shubham',
-    'alice', 'bob', 'charlie'
-  ];
-
-  // Pattern 1: "<Person> paid <Amount> for <Item> (<rule>)"
-  const p1 = /^([A-Za-z]+)\s+(?:has\s+)?paid\s+(?:INR|Rs\.?|₹)?\s*([\d,]+(?:\.\d{1,2})?)\s+(?:for|towards|on)\s+([^(]+)(?:\((.*)\))?/i;
-
-  // Pattern 2: "<Item> <Amount> paid by <Person> (<rule>)"
-  const p2 = /^(.+?)\s+(?:INR|Rs\.?|₹)?\s*([\d,]+(?:\.\d{1,2})?)\s+paid\s+by\s+([A-Za-z]+)(?:\((.*)\))?/i;
-
-  // Pattern 3: "<Person>: <Amount> for <Item> (<rule>)"
-  const p3 = /^([A-Za-z]+)\s*[:\-]\s*(?:INR|Rs\.?|₹)?\s*([\d,]+(?:\.\d{1,2})?)\s+(?:for\s+)?([^(]+)(?:\((.*)\))?/i;
-
-  // Pattern 4: "<Item> - <Amount> - <Person> (<rule>)"
-  const p4 = /^([A-Za-z\s]+)\s*[-:]\s*(?:INR|Rs\.?|₹)?\s*([\d,]+(?:\.\d{1,2})?)\s*[-:]\s*([A-Za-z]+)(?:\((.*)\))?/i;
-
-  // Pattern 5: Generic amount search
-  const amountPattern = /(?:INR|Rs\.?|₹)?\s*([\d,]+(?:\.\d{1,2})?)/g;
-
-  // First pass: collect participant names
-  lines.forEach((line) => {
-    const cleaned = cleanLinePrefix(line);
-    const words = cleaned.split(/[\s,()\-:]+/);
-    words.forEach((w) => {
-      const low = w.toLowerCase();
-      if (KNOWN_NAMES.includes(low)) {
-        const cap = low.charAt(0).toUpperCase() + low.slice(1);
-        discoveredParticipants.add(cap);
-      }
-    });
-  });
-
-  // Second pass: parse each line into an expense item
-  let itemCounter = 1;
-
-  for (let lineIdx = 0; lineIdx < lines.length; lineIdx++) {
-    const rawLine = lines[lineIdx];
-    const cleaned = cleanLinePrefix(rawLine);
-
-    if (
-      cleaned.length < 4 ||
-      cleaned.startsWith('//') ||
-      cleaned.toLowerCase().startsWith('total:') ||
-      cleaned.toLowerCase().includes('settlement report')
-    ) {
-      continue;
-    }
-
-    let payer = '';
-    let amount = 0;
-    let description = '';
-    let ruleText = '';
-
-    const m1 = cleaned.match(p1);
-    const m2 = cleaned.match(p2);
-    const m3 = cleaned.match(p3);
-    const m4 = cleaned.match(p4);
-
-    if (m1) {
-      payer = m1[1].trim();
-      amount = parseFloat(m1[2].replace(/,/g, ''));
-      description = m1[3].trim();
-      ruleText = m1[4] ? m1[4].trim() : '';
-    } else if (m2) {
-      description = m2[1].trim();
-      amount = parseFloat(m2[2].replace(/,/g, ''));
-      payer = m2[3].trim();
-      ruleText = m2[4] ? m2[4].trim() : '';
-    } else if (m3) {
-      payer = m3[1].trim();
-      amount = parseFloat(m3[2].replace(/,/g, ''));
-      description = m3[3].trim();
-      ruleText = m3[4] ? m3[4].trim() : '';
-    } else if (m4) {
-      description = m4[1].trim();
-      amount = parseFloat(m4[2].replace(/,/g, ''));
-      payer = m4[3].trim();
-      ruleText = m4[4] ? m4[4].trim() : '';
-    } else {
-      const matches = Array.from(cleaned.matchAll(amountPattern));
-      for (const m of matches) {
-        const valStr = m[1].replace(/,/g, '');
-        const numVal = parseFloat(valStr);
-        if (numVal >= 10 && numVal <= 1000000 && numVal !== 2024 && numVal !== 2025 && numVal !== 2026) {
-          const paidByMatch =
-            cleaned.match(/paid\s+by\s+([A-Za-z]+)/i) ||
-            cleaned.match(/([A-Za-z]+)\s+paid/i);
-          if (paidByMatch) {
-            payer = paidByMatch[1].trim();
-            amount = numVal;
-            description = cleaned
-              .replace(m[0], '')
-              .replace(/paid\s+by\s+[A-Za-z]+/i, '')
-              .replace(/[A-Za-z]+\s+paid/i, '')
-              .replace(/[()\-:]/g, ' ')
-              .trim();
-            if (!description) description = 'Group expense';
-            break;
-          }
-        }
+function collectKnownParticipants(lines: string[]): Set<string> {
+  const discovered = new Set<string>();
+  for (const line of lines) {
+    const words = cleanLinePrefix(line).split(/[\s,()\-:]+/);
+    for (const word of words) {
+      const low = word.toLowerCase();
+      if (KNOWN_NAMES.has(low)) {
+        discovered.add(capitalizeName(low));
       }
     }
+  }
+  return discovered;
+}
 
-    if (payer && amount > 0) {
-      const normPayer = payer.charAt(0).toUpperCase() + payer.slice(1).toLowerCase();
-      discoveredParticipants.add(normPayer);
+/**
+ * Checks whether a line should be skipped as non-expense metadata.
+ *
+ * @param cleaned Cleaned line string
+ * @returns True if line is blank, comment, or summary header
+ */
+function isSkippableLine(cleaned: string): boolean {
+  const lower = cleaned.toLowerCase();
+  return (
+    cleaned.length < 4 ||
+    cleaned.startsWith('//') ||
+    lower.startsWith('total:') ||
+    lower.includes('settlement report')
+  );
+}
 
-      const appliedRules: string[] = [];
-      let splitBetween: string[] = [];
+/**
+ * Attempts structured regex extraction across supported expense line formats.
+ *
+ * @param cleaned Normalized line text
+ * @returns Extracted fields or null if no structured pattern matched
+ */
+function matchStructuredLine(cleaned: string): ExtractedLineFields | null {
+  const m1 = cleaned.match(PATTERN_PAID_FOR);
+  if (m1) {
+    return {
+      payer: m1[1].trim(),
+      amount: parseFloat(m1[2].replace(/,/g, '')),
+      description: m1[3].trim(),
+      ruleText: m1[4]?.trim() || '',
+    };
+  }
 
-      const ruleLower = (ruleText || cleaned).toLowerCase();
+  const m2 = cleaned.match(PATTERN_PAID_BY);
+  if (m2) {
+    return {
+      description: m2[1].trim(),
+      amount: parseFloat(m2[2].replace(/,/g, '')),
+      payer: m2[3].trim(),
+      ruleText: m2[4]?.trim() || '',
+    };
+  }
 
-      // Rule: Exclusions (e.g., "Rahul was absent", "excluding Sneha", "without Kabir")
-      const excludeMatch =
-        ruleLower.match(/(?:except|excluding|without|absent|skipped|left early)[:\s]+([A-Za-z,\s&]+)/i) ||
-        ruleLower.match(/([A-Za-z]+)\s+(?:was\s+absent|skipped|didn't attend|did not have)/i);
+  const m3 = cleaned.match(PATTERN_COLON);
+  if (m3) {
+    return {
+      payer: m3[1].trim(),
+      amount: parseFloat(m3[2].replace(/,/g, '')),
+      description: m3[3].trim(),
+      ruleText: m3[4]?.trim() || '',
+    };
+  }
 
-      // Rule: Explicit inclusion (e.g., "veg only: Priya, Sneha", "only Kabir and Divya")
-      const explicitMatch = ruleLower.match(/(?:only|veg only|shared by|split only|between)[:\s]+([A-Za-z,\s&]+)/i);
+  const m4 = cleaned.match(PATTERN_DASHED);
+  if (m4) {
+    return {
+      description: m4[1].trim(),
+      amount: parseFloat(m4[2].replace(/,/g, '')),
+      payer: m4[3].trim(),
+      ruleText: m4[4]?.trim() || '',
+    };
+  }
 
-      if (explicitMatch) {
-        const rawNames = splitNames(explicitMatch[1]);
-        const namesInRule = rawNames
-          .map((n) => n.charAt(0).toUpperCase() + n.slice(1).toLowerCase())
-          .filter((n) => n.length > 1);
+  return null;
+}
 
-        if (namesInRule.length > 0) {
-          splitBetween = namesInRule;
-          namesInRule.forEach((n) => discoveredParticipants.add(n));
-          appliedRules.push(`Custom split: shared only between ${namesInRule.join(', ')}`);
-        }
-      } else if (excludeMatch) {
-        const rawNames = splitNames(excludeMatch[1]);
-        const excludedNames = rawNames
-          .map((n) => n.charAt(0).toUpperCase() + n.slice(1).toLowerCase())
-          .filter((n) => n.length > 1);
+/**
+ * Fallback generic amount + payer extraction for free-form chat lines.
+ *
+ * @param cleaned Normalized line text
+ * @returns Extracted fields or null
+ */
+function matchGenericLine(cleaned: string): ExtractedLineFields | null {
+  const paidByMatch =
+    cleaned.match(/paid\s+by\s+([A-Za-z]{1,40})/i) ||
+    cleaned.match(/([A-Za-z]{1,40})\s+paid/i);
+  if (!paidByMatch) return null;
 
-        if (excludedNames.length > 0) {
-          excludedNames.forEach((n) => discoveredParticipants.add(n));
-          appliedRules.push(`Excluded: ${excludedNames.join(', ')}`);
-        }
-      }
+  for (const match of cleaned.matchAll(AMOUNT_SEARCH_PATTERN)) {
+    const numVal = parseFloat(match[1].replace(/,/g, ''));
+    const isYear = numVal === 2024 || numVal === 2025 || numVal === 2026;
+    if (numVal >= 10 && numVal <= 1_000_000 && !isYear) {
+      const description = cleaned
+        .replace(match[0], '')
+        .replace(/paid\s+by\s+[A-Za-z]{1,40}/i, '')
+        .replace(/[A-Za-z]{1,40}\s+paid/i, '')
+        .replace(/[()\-:]/g, ' ')
+        .trim();
 
-      expenseItems.push({
-        id: `exp-${itemCounter++}`,
-        description: description.replace(/\s+/g, ' ').trim() || 'Trip expense',
-        amount: Math.round(amount * 100) / 100,
-        paidBy: normPayer,
-        splitBetween,
-        category: inferCategory(description),
-        notes: ruleText || undefined,
-        appliedRules: appliedRules.length > 0 ? appliedRules : undefined,
-      });
+      return {
+        payer: paidByMatch[1].trim(),
+        amount: numVal,
+        description: description || 'Group expense',
+        ruleText: '',
+      };
     }
   }
 
-  const allParticipantsList = Array.from(discoveredParticipants);
+  return null;
+}
 
-  // Post-process: assign default splitBetween or apply exclusion filters
-  expenseItems.forEach((item) => {
-    if (item.appliedRules && item.appliedRules.some((r) => r.startsWith('Excluded:'))) {
-      const rule = item.appliedRules.find((r) => r.startsWith('Excluded:'));
-      const excludedStr = rule ? rule.replace('Excluded: ', '') : '';
-      const excludedSet = new Set(
-        splitNames(excludedStr).map((s) => s.toLowerCase())
-      );
-      item.splitBetween = allParticipantsList.filter(
-        (p) => !excludedSet.has(p.toLowerCase())
-      );
-    } else if (item.splitBetween.length === 0) {
-      item.splitBetween = [...allParticipantsList];
+/**
+ * Parses conditional inclusion ("veg only: ...") or exclusion ("Rahul was absent") rules.
+ *
+ * @param ruleSource Rule text or full cleaned line
+ * @param discovered Mutable set of all known participants
+ * @returns Split targets and applied rule descriptions
+ */
+function parseConditionalRules(
+  ruleSource: string,
+  discovered: Set<string>
+): { splitBetween: string[]; appliedRules: string[] } {
+  const lower = ruleSource.toLowerCase();
+  const explicitMatch = lower.match(/(?:only|veg only|shared by|split only|between)[:\s]+([A-Za-z,\s&]{1,120})/i);
+
+  if (explicitMatch) {
+    const names = splitNames(explicitMatch[1]).map(capitalizeName).filter((n) => n.length > 1);
+    if (names.length > 0) {
+      names.forEach((n) => discovered.add(n));
+      return { splitBetween: names, appliedRules: [`Custom split: shared only between ${names.join(', ')}`] };
     }
-  });
+  }
 
-  if (expenseItems.length === 0) {
+  const excludeMatch =
+    lower.match(/(?:except|excluding|without|absent|skipped|left early)[:\s]+([A-Za-z,\s&]{1,120})/i) ||
+    lower.match(/([A-Za-z]{1,40})\s+(?:was\s+absent|skipped|didn't attend|did not have)/i);
+
+  if (excludeMatch) {
+    const excluded = splitNames(excludeMatch[1]).map(capitalizeName).filter((n) => n.length > 1);
+    if (excluded.length > 0) {
+      excluded.forEach((n) => discovered.add(n));
+      return { splitBetween: [], appliedRules: [`Excluded: ${excluded.join(', ')}`] };
+    }
+  }
+
+  return { splitBetween: [], appliedRules: [] };
+}
+
+/**
+ * Converts extracted line fields into a normalized ExpenseItem.
+ *
+ * @param fields Extracted line fields
+ * @param cleaned Full cleaned line
+ * @param itemNumber Sequential item number
+ * @param discovered Mutable participant registry
+ * @returns Normalized ExpenseItem
+ */
+function buildExpenseItem(
+  fields: ExtractedLineFields,
+  cleaned: string,
+  itemNumber: number,
+  discovered: Set<string>
+): ExpenseItem {
+  const normPayer = capitalizeName(fields.payer);
+  discovered.add(normPayer);
+
+  const { splitBetween, appliedRules } = parseConditionalRules(
+    fields.ruleText || cleaned,
+    discovered
+  );
+
+  return {
+    id: `exp-${itemNumber}`,
+    description: fields.description.replace(/\s+/g, ' ').trim() || 'Trip expense',
+    amount: Math.round(fields.amount * 100) / 100,
+    paidBy: normPayer,
+    splitBetween,
+    category: inferCategory(fields.description),
+    notes: fields.ruleText || undefined,
+    appliedRules: appliedRules.length > 0 ? appliedRules : undefined,
+  };
+}
+
+/**
+ * Resolves default group splits and exclusion rules once all participants are known.
+ *
+ * @param items Parsed expense items
+ * @param allParticipants Complete list of group participants
+ */
+function resolveFinalSplits(items: ExpenseItem[], allParticipants: string[]): void {
+  for (const item of items) {
+    const exclusionRule = item.appliedRules?.find((r) => r.startsWith('Excluded:'));
+    if (exclusionRule) {
+      const excludedNames = splitNames(exclusionRule.replace('Excluded: ', ''));
+      const excludedSet = new Set(excludedNames.map((name) => name.toLowerCase()));
+      item.splitBetween = allParticipants.filter((p) => !excludedSet.has(p.toLowerCase()));
+    } else if (item.splitBetween.length === 0) {
+      item.splitBetween = [...allParticipants];
+    }
+  }
+}
+
+/**
+ * Stage 2 Deterministic Fallback Parser:
+ * Autonomously parses expenses, payers, INR amounts, and conditional rules
+ * using bounded linear-time pattern matching without external API dependencies.
+ *
+ * @param rawText Group notes, chats, or bill dumps
+ * @returns Structured ParsedExpenseGroup ready for Stage 3 graph settlement
+ */
+export function parseExpensesLocally(rawText: string): ParsedExpenseGroup {
+  const startTime = typeof performance !== 'undefined' ? performance.now() : Date.now();
+  const lines = rawText.split(/\r?\n/);
+  const discovered = collectKnownParticipants(lines);
+  const expenses: ExpenseItem[] = [];
+  const anomalies: DisputeAnomaly[] = [];
+
+  for (const rawLine of lines) {
+    const cleaned = cleanLinePrefix(rawLine);
+    if (isSkippableLine(cleaned)) continue;
+
+    const extracted = matchStructuredLine(cleaned) ?? matchGenericLine(cleaned);
+    if (extracted && extracted.payer && extracted.amount > 0) {
+      expenses.push(buildExpenseItem(extracted, cleaned, expenses.length + 1, discovered));
+    }
+  }
+
+  const participants = Array.from(discovered);
+  resolveFinalSplits(expenses, participants);
+
+  if (expenses.length === 0) {
     anomalies.push({
       id: 'anomaly-no-items',
       type: 'warning',
@@ -371,17 +396,15 @@ export function parseExpensesLocally(rawText: string): ParsedExpenseGroup {
   }
 
   const endTime = typeof performance !== 'undefined' ? performance.now() : Date.now();
-  const parsingLatencyMs = Math.max(1, Math.round(endTime - startTime));
-
   return {
-    title,
+    title: extractTitle(rawText),
     currency: 'INR',
-    participants: allParticipantsList,
-    expenses: expenseItems,
+    participants,
+    expenses,
     anomalies,
     rawNotes: rawText,
     parsedAt: new Date().toISOString(),
     engineMode: 'local_fallback',
-    parsingLatencyMs,
+    parsingLatencyMs: Math.max(1, Math.round(endTime - startTime)),
   };
 }
