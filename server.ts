@@ -10,7 +10,7 @@ import parseExpensesHandler, {
   GEMINI_MODEL,
   isGeminiKeyConfigured,
 } from './api/parse-expenses.ts';
-import { createRateLimiter, extractClientKey } from './api/rateLimiter.ts';
+import { createRateLimiter, extractClientKey } from './api/_rateLimiter.ts';
 
 dotenv.config();
 

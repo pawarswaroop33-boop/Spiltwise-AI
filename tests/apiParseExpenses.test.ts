@@ -11,7 +11,7 @@ import parseExpensesHandler, {
   MAX_INPUT_CHARS,
   sanitizeServerInput,
 } from '../api/parse-expenses.ts';
-import { createRateLimiter, extractClientKey } from '../api/rateLimiter.ts';
+import { createRateLimiter, extractClientKey } from '../api/_rateLimiter.ts';
 import { buildCsvReport, buildJsonReport, escapeCsvCell } from '../src/utils/exportLedger.ts';
 import { simplifySettlementGraph } from '../src/utils/settlementGraph.ts';
 import { ExpenseItem } from '../src/types/expense.ts';

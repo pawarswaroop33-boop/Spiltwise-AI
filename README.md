@@ -2,7 +2,7 @@
 
 > **Problem Statement Alignment**: *"Build Beyond AI: Engineer Secure, Intelligent and Autonomous Applications"*  
 > **Chosen Vertical:** **Campus** (College Student Trips, Hostel/PG Flatmates & Campus Fest Outings)  
-> **Live Application Link:** [https://ais-pre-l5lv2i6z4li5zct2ykbr2g-297938240893.asia-east1.run.app](https://ais-pre-l5lv2i6z4li5zct2ykbr2g-297938240893.asia-east1.run.app)
+> **Live Application Link:** `<your-vercel-or-published-app-url>` *(Activate via AI Studio **Share / Deploy** or Vercel Import below)*
 
 ---
 
@@ -143,7 +143,7 @@ Let $E$ be the number of expenses and $N$ be the number of unique participants.
 ```text
 ├── api/
 │   ├── parse-expenses.ts        # Server-isolated Gemini endpoint (<= 8000 chars, 12s timeout, strict schema)
-│   └── rateLimiter.ts           # Bounded sliding-window per-IP rate limiter (zero memory leak)
+│   └── _rateLimiter.ts          # Bounded sliding-window per-IP rate limiter (ignored by Vercel router)
 ├── server.ts                    # Express + Vite server with CSP, security headers & rate limiting
 ├── src/
 │   ├── types/
@@ -212,10 +212,15 @@ npm start
 * **Currency Normalization:** Calculations and UPI deep links (`cu=INR`) operate in Indian Rupees (₹) with integer-paisa precision; multi-currency FX conversion is outside current scope.
 * **Ephemeral Client Privacy:** By design, raw PII token maps and trip edits stay in browser RAM (never persisted to external databases or third-party servers) to uphold zero-knowledge privacy; refreshing the page resets unsaved sessions unless exported via **Export CSV** / **Export JSON** or copied via **WhatsApp Summary**.
 * **Unambiguous Natural Language:** While `gemini-3.1-flash-lite` and the deterministic offline fallback handle common chat shorthand (`"paid by"`, `"veg only"`, `"all except"`), highly ambiguous or multi-payer split lines default to flagging an anomaly for one-click review in **Manage Expenses**.
-* **In-Memory Rate Limiting:** The built-in `api/rateLimiter.ts` sliding window guards single-instance Node/Express deployments cleanly; multi-region serverless clusters should pair it with an edge/Redis store for global quota sharing.
+* **In-Memory Rate Limiting:** The built-in `api/_rateLimiter.ts` sliding window guards single-instance Node/Express deployments cleanly; multi-region serverless clusters should pair it with an edge/Redis store for global quota sharing.
 
 ---
 
-## 10. Live Application Link
+## 10. Live Deployment & Public Link Setup
 
-* **Live Preview / App URL:** [https://ais-pre-l5lv2i6z4li5zct2ykbr2g-297938240893.asia-east1.run.app](https://ais-pre-l5lv2i6z4li5zct2ykbr2g-297938240893.asia-east1.run.app)
+* **Option A — Deploy on Vercel (Public Link for Evaluators):**
+  1. Push this repository to GitHub.
+  2. Import the repository in [Vercel](https://vercel.com/new) (Framework Preset: **Vite**).
+  3. Add optional `GEMINI_API_KEY` in **Project Settings → Environment Variables** (never prefix with `VITE_`).
+  4. Click **Deploy** and paste your `https://<project>.vercel.app` URL here.
+* **Option B — Publish via AI Studio:** Click **Share / Deploy** in the top bar of AI Studio to activate your public Cloud Run preview URL before submitting.
