@@ -51,7 +51,7 @@ export const ExpenseInputPanel: React.FC<ExpenseInputPanelProps> = ({
           <h2 className="text-base font-extrabold text-[#39313c]">
             Paste or Type Group Notes &amp; Bills
           </h2>
-          <p className="text-xs font-medium text-[#675c68]">
+          <p className="text-xs font-medium text-[#564b57]">
             Paste messy WhatsApp chats, trip notes, or bill descriptions. SplitFair automatically extracts members, amounts, and split rules.
           </p>
         </div>
@@ -59,7 +59,7 @@ export const ExpenseInputPanel: React.FC<ExpenseInputPanelProps> = ({
         <span
           aria-live="polite"
           className={`shrink-0 text-[11px] font-bold tabular-nums ${
-            isOverLimit ? 'text-rose-700' : 'text-[#675c68]'
+            isOverLimit ? 'text-rose-700' : 'text-[#564b57]'
           }`}
         >
           {charCount.toLocaleString()} / {MAX_INPUT_LENGTH.toLocaleString()} chars
@@ -77,7 +77,7 @@ export const ExpenseInputPanel: React.FC<ExpenseInputPanelProps> = ({
         onChange={(e) => setRawInput(e.target.value)}
         placeholder="e.g.&#10;Arjun paid 4500 for Airbnb stay (split all 5)&#10;Priya paid 3200 for Baga dinner (Rahul was absent)&#10;Vikram paid 650 for uber cab&#10;Sneha paid 1800 for drinks"
         aria-describedby="expense-input-hint"
-        className="w-full font-mono text-xs leading-relaxed rounded-2xl border border-[#cfc6ca]/60 bg-white/60 backdrop-blur-md p-4 text-[#39313c] placeholder:text-[#675c68] focus:border-[#492564] focus:bg-white focus:outline-none focus-visible:ring-2 focus-visible:ring-[#492564]/40 transition shadow-inner"
+        className="w-full font-mono text-xs leading-relaxed rounded-2xl border border-[#cfc6ca]/60 bg-white/60 backdrop-blur-md p-4 text-[#39313c] placeholder:text-[#564b57] focus:border-[#492564] focus:bg-white focus:outline-none focus-visible:ring-2 focus-visible:ring-[#492564]/40 transition shadow-inner"
       />
       <p id="expense-input-hint" className="sr-only">
         Enter up to {MAX_INPUT_LENGTH} characters of group expenses. Conditional rules like exclusions and veg-only splits are supported.

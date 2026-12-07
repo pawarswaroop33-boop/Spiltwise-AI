@@ -64,7 +64,7 @@ export const PersonAuditLedger: React.FC<PersonAuditLedgerProps> = ({ balances }
           <h2 className="text-base font-extrabold text-[#39313c]">
             Member Balances &amp; Breakdown
           </h2>
-          <p className="text-xs font-medium text-[#675c68]">
+          <p className="text-xs font-medium text-[#564b57]">
             Individual spend, fair share consumed, and net balance
           </p>
         </div>
@@ -72,7 +72,7 @@ export const PersonAuditLedger: React.FC<PersonAuditLedgerProps> = ({ balances }
         {/* Search Input */}
         <div className="relative w-full sm:w-64 shrink-0">
           <Search
-            className="absolute left-3.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#675c68]"
+            className="absolute left-3.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#564b57]"
             aria-hidden="true"
           />
           <input
@@ -81,7 +81,7 @@ export const PersonAuditLedger: React.FC<PersonAuditLedgerProps> = ({ balances }
             onChange={(e) => setSearchInput(e.target.value)}
             placeholder="Search member name..."
             aria-label="Search member balances"
-            className="w-full rounded-xl border border-[#cfc6ca] bg-[#f7f4ef] py-2 pl-9 pr-3 text-xs text-[#39313c] placeholder:text-[#675c68] focus:border-[#492564] focus:bg-white focus:outline-none focus-visible:ring-2 focus-visible:ring-[#492564]/40 transition"
+            className="w-full rounded-xl border border-[#cfc6ca] bg-[#f7f4ef] py-2 pl-9 pr-3 text-xs text-[#39313c] placeholder:text-[#564b57] focus:border-[#492564] focus:bg-white focus:outline-none focus-visible:ring-2 focus-visible:ring-[#492564]/40 transition"
           />
         </div>
       </div>
@@ -93,7 +93,7 @@ export const PersonAuditLedger: React.FC<PersonAuditLedgerProps> = ({ balances }
             Detailed breakdown of group member expenses, fair shares, and net balances
           </caption>
           <thead>
-            <tr className="border-b border-[#e3dcd4] bg-[#f7f4ef] text-[11px] font-bold uppercase tracking-wider text-[#675c68]">
+            <tr className="border-b border-[#e3dcd4] bg-[#f7f4ef] text-[11px] font-bold uppercase tracking-wider text-[#564b57]">
               <th scope="col" className="py-3 pl-3.5 pr-2">
                 Member
               </th>
@@ -114,7 +114,7 @@ export const PersonAuditLedger: React.FC<PersonAuditLedgerProps> = ({ balances }
           <tbody className="divide-y divide-[#e3dcd4]">
             {filteredMembers.length === 0 ? (
               <tr>
-                <td colSpan={5} className="py-8 text-center text-xs font-medium text-[#675c68]">
+                <td colSpan={5} className="py-8 text-center text-xs font-medium text-[#564b57]">
                   No members found matching &quot;{debouncedQuery}&quot;.
                 </td>
               </tr>
@@ -144,7 +144,7 @@ export const PersonAuditLedger: React.FC<PersonAuditLedgerProps> = ({ balances }
                         ₹{person.totalPaid.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
                       </td>
 
-                      <td className="px-3 py-3 text-right font-medium text-[#675c68] tabular-nums">
+                      <td className="px-3 py-3 text-right font-medium text-[#564b57] tabular-nums">
                         ₹{person.totalConsumed.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
                       </td>
 
@@ -164,7 +164,7 @@ export const PersonAuditLedger: React.FC<PersonAuditLedgerProps> = ({ balances }
                             </span>
                           </span>
                         ) : (
-                          <span className="inline-flex items-center rounded-xl bg-[#e3dcd4] px-2.5 py-1 text-xs font-semibold text-[#675c68]">
+                          <span className="inline-flex items-center rounded-xl bg-[#e3dcd4] px-2.5 py-1 text-xs font-semibold text-[#564b57]">
                             Settled
                           </span>
                         )}
@@ -200,7 +200,7 @@ export const PersonAuditLedger: React.FC<PersonAuditLedgerProps> = ({ balances }
                                 </span>
                               </div>
                               {person.expensesPaid.length === 0 ? (
-                                <p className="mt-2.5 text-[11px] font-medium text-[#675c68]">
+                                <p className="mt-2.5 text-[11px] font-medium text-[#564b57]">
                                   No bills paid upfront.
                                 </p>
                               ) : (
@@ -228,7 +228,7 @@ export const PersonAuditLedger: React.FC<PersonAuditLedgerProps> = ({ balances }
                                 <span>Share of Expenses ({person.expensesShared.length})</span>
                               </div>
                               {person.expensesShared.length === 0 ? (
-                                <p className="mt-2.5 text-[11px] font-medium text-[#675c68]">
+                                <p className="mt-2.5 text-[11px] font-medium text-[#564b57]">
                                   No items consumed.
                                 </p>
                               ) : (

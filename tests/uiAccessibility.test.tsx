@@ -137,4 +137,44 @@ describe('UI Components & WCAG 2.1 AA Accessibility Verification', () => {
       expect(screen.getByRole('region', { name: /settlement distribution/i })).toBeInTheDocument();
     });
   });
+
+  it('completes end-to-end workflow: validates bill input, adds bill, splits bills, and toggles Mark Paid', async () => {
+    render(<App />);
+
+    const primaryNav = await screen.findByRole('navigation', {
+      name: /primary workspace navigation/i,
+    });
+    fireEvent.click(within(primaryNav).getByRole('button', { name: /manage expenses/i }));
+
+    await waitFor(() => {
+      expect(screen.getByLabelText(/expense description/i)).toBeInTheDocument();
+    });
+
+    // Submitting empty form surfaces accessible validation alert
+    fireEvent.click(screen.getByRole('button', { name: /add bill/i }));
+    expect(screen.getByRole('alert')).toHaveTextContent(/please enter a valid bill description/i);
+
+    // Add valid bill item and split
+    fireEvent.change(screen.getByLabelText(/expense description/i), {
+      target: { value: 'Airport Taxi' },
+    });
+    fireEvent.change(screen.getByLabelText(/amount in inr/i), {
+      target: { value: '1250' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /add bill/i }));
+
+    expect(screen.getByText('Airport Taxi')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /split bill/i }));
+
+    await waitFor(() => {
+      expect(screen.getByRole('region', { name: /settlement distribution/i })).toBeInTheDocument();
+    });
+
+    const markPaidButtons = screen.getAllByRole('button', { name: /mark transfer from/i });
+    expect(markPaidButtons.length).toBeGreaterThan(0);
+    expect(markPaidButtons[0]).toHaveAttribute('aria-pressed', 'false');
+
+    fireEvent.click(markPaidButtons[0]);
+    expect(markPaidButtons[0]).toHaveAttribute('aria-pressed', 'true');
+  });
 });

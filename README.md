@@ -1,25 +1,46 @@
 # SplitFair AI — Autonomous, Privacy-First Group Expense & Dispute Resolver
 
-> **Problem Statement Alignment**: *"Build Beyond AI: Engineer Secure, Intelligent and Autonomous Applications"*
-
-SplitFair AI transforms chaotic group trip chats, flatmate monthly bills, and conditional expense rules into mathematically optimal, dispute-free settlements—combining a **zero-leak local privacy firewall**, a **server-isolated structured AI parsing agent**, an **integer-paise $O(N \log N)$ Minimum-Cash-Flow graph solver**, and **100% offline fallback resilience**.
+> **Problem Statement Alignment**: *"Build Beyond AI: Engineer Secure, Intelligent and Autonomous Applications"*  
+> **Chosen Vertical:** **Campus** (College Student Trips, Hostel/PG Flatmates & Campus Fest Outings)  
+> **Live Application Link:** [https://ais-pre-l5lv2i6z4li5zct2ykbr2g-297938240893.asia-east1.run.app](https://ais-pre-l5lv2i6z4li5zct2ykbr2g-297938240893.asia-east1.run.app)
 
 ---
 
-## 1. 4-Stage Autonomous Pipeline ("Build Beyond AI")
+## 1. Project Overview
+
+### Problem Identified
+College students, hostel/PG flatmates, and campus club organizers coordinate group spending inside messy WhatsApp threads filled with irregular text (*"Priya paid 3200 for dinner, Rahul skipped"*, *"veg only"*), sensitive financial PII (UPI IDs, `+91` mobile numbers, UTRs), and floating-point split errors. Naive expense splitters either leak personal identifiers straight to third-party AI APIs, require tedious manual form entry for every receipt, fail completely offline, or generate up to $\frac{N(N-1)}{2}$ redundant peer-to-peer transfers.
+
+### Target Audience
+* **College & University Students:** Group trips, hackathon travel, and college fest/club outings.
+* **Hostel & PG Flatmates:** Monthly shared rent, Wi-Fi, utilities, groceries, and maid bills with partial/subset splits.
+* **Privacy-Conscious Indian UPI Users:** Groups sharing personal VPAs (`@okaxis`, `@ybl`, `@upi`) and payment proofs who want zero PII exposed to external LLM providers.
+
+### Proposed Solution
+**SplitFair AI** is an autonomous, privacy-first full-stack web application that converts unstructured group expense notes into mathematically verified, minimal-transfer UPI settlements. It enforces a **client-side Zero-Leak PII Firewall** before any network call, routes sanitized text through a **server-isolated structured AI agent** (`gemini-3.1-flash-lite`) with automatic **deterministic offline fallback**, computes optimal settlements via an **integer-paise $O(N \log N)$ `BinaryMaxHeap` Minimum-Cash-Flow solver**, and self-verifies exact accounting balance ($\sum \text{paid} === \sum \text{fairShare}$) before rendering accessible payment actions.
+
+---
+
+## 2. Approach & Logic (Workflows, Decision-Making & Rules)
+
+SplitFair AI executes a 4-stage autonomous pipeline rather than acting as a passive LLM wrapper:
 
 1. **Stage 1 — Local Zero-Leak PII Firewall (`src/utils/piiSanitizer.ts`)**
-   Runs deterministically in browser RAM before any network call. Strips HTML/XSS payloads (`stripHtmlTags`) and masks Indian UPI IDs (`@okaxis`, `@ybl`, `@upi`, `@paytm`), `+91`/10-digit phone numbers, email addresses, IFSC codes, and 12-digit UTR/bank account numbers into reversible local tokens (`[UPI_1]`, `[PHONE_1]`, `[UTR_1]`).
+   * Runs deterministically in browser RAM before any HTTP request.
+   * Strips HTML/XSS payloads (`stripHtmlTags`), then tokenizes Indian UPI VPAs (`@okaxis`, `@ybl`, `@upi`, `@paytm`), `+91`/10-digit mobile numbers, emails, IFSC codes, and 12-digit UTR/bank account numbers into reversible ephemeral tokens (`[UPI_1]`, `[PHONE_1]`, `[UTR_1]`).
 2. **Stage 2 — Autonomous Expense & Rule Agent (`api/parse-expenses.ts`, `src/services/expenseAgent.ts`, `src/utils/localFallbackParser.ts`)**
-   Calls the server-isolated `@google/genai` (`gemini-3.1-flash-lite`) endpoint with strict JSON `responseSchema`, `<= 8,000` character cap, and `AbortController` timeout. Validates every extracted item at runtime and automatically falls back to the deterministic local NLP/regex parser (supporting `Veg Only`, `Custom Split`, and participant exclusions) whenever offline, timed out, or unconfigured.
-3. **Stage 3 — Integer-Paise $O(N \log N)$ Minimum-Cash-Flow Engine (`src/utils/settlementGraph.ts`)**
-   Converts all INR amounts to integer paise (`Math.round(amount * 100)`) and uses `Map<string, number>` lookups to eliminate floating-point drift, distribute indivisible paisa remainders deterministically, and reduce up to $\frac{N(N-1)}{2}$ pairwise debts to at most $N - 1$ bilateral transfers.
-4. **Stage 4 — Arithmetic Self-Verification & Accessible Settlement Dashboard (`src/App.tsx`, `src/components/*`)**
-   Verifies the accounting invariant $\sum \text{paid} = \sum \text{fairShare}$ ($\sum \text{netBalance} = 0$) before rehydrating local UPI links, QR payment cards, WhatsApp summaries, debounced bill management, and WCAG 2.1 AA audit tables.
+   * Sends only PII-masked text (`<= 8,000` chars) to `POST /api/parse-expenses` behind a per-IP sliding-window rate limiter (`30 req/min`, HTTP `429`) and a 12-second upstream timeout.
+   * Server reads `process.env.GEMINI_API_KEY` (never exposed to the client) and enforces a strict JSON `responseSchema` with responsible-AI non-fabrication instructions.
+   * **Autonomous Decision & Fallback:** If the client hits a network error, `AbortController` timeout (8s), missing API key, or schema mismatch, `expenseAgent.ts` automatically falls back to `localFallbackParser.ts`, which resolves conditional rules (`"all except [Person]"`, `"veg only"`, `"custom split"`, exclusions) deterministically offline.
+3. **Stage 3 — Integer-Paise $O(N \log N)$ Minimum-Cash-Flow Solver (`src/utils/settlementGraph.ts`)**
+   * Converts all INR amounts into integer paise (`Math.round(amount * 100)`), eliminating IEEE-754 floating-point drift, and detects anomalies (duplicate items, zero/negative amounts, empty split sets).
+   * Dual `BinaryMaxHeap` priority queues match the largest creditor and largest debtor in $O(\log N)$ per step, reducing up to $\frac{N(N-1)}{2}$ pairwise debts to at most $N - 1$ bilateral transfers.
+4. **Stage 4 — Arithmetic Self-Verification & Local Rehydration**
+   * Verifies `verifySettlementInvariant` ($\sum \text{paid} = \sum \text{fairShare}$) before rehydrating local UPI VPAs in browser memory into scheme-validated `upi://pay?` payment links, QR codes, and WhatsApp summaries.
 
 ---
 
-## 2. System & Security Architecture Diagram
+## 3. System & Security Architecture Diagram
 
 ### ASCII Overview
 
@@ -40,17 +61,17 @@ SplitFair AI transforms chaotic group trip chats, flatmate monthly bills, and co
           | HTTPS POST /api/parse-expenses (Zero Raw PII on Wire)
           v
 +-----------------------------------------------------------------------+
-|                 SERVER (api/parse-expenses.ts + server.ts)            |
-|  - Validates <= 8,000 chars & strips XSS                              |
-|  - Reads process.env.GEMINI_API_KEY (never exposed to browser)        |
-|  - Calls @google/genai with strict JSON responseSchema                |
+|              SERVER (api/parse-expenses.ts + rateLimiter.ts)          |
+|  - Enforces CSP, security headers & 30 req/min per-IP rate limit      |
+|  - Validates <= 8,000 chars, strips XSS & guards 12s AI timeout       |
+|  - Reads process.env.GEMINI_API_KEY -> strict JSON responseSchema     |
 +---------|-------------------------------------------------------------+
           | Structured JSON (or fallbackRequired signal)
           v
 +-----------------------------------------------------------------------+
 |                 BROWSER RECONCILIATION & ACCESSIBLE UI                |
 |  - Runtime Schema Guard -> Auto Fallback (localFallbackParser.ts)     |
-|  - [Stage 3] settlementGraph.ts: Integer-Paise O(N log N) Graph       |
+|  - [Stage 3] settlementGraph.ts: BinaryMaxHeap O(N log N) Solver      |
 |  - [Stage 4] verifySettlementInvariant (∑ paid === ∑ fairShare)       |
 |  - Rehydrates Local UPI Links -> TransferDistributionCard / Audit UI  |
 +-----------------------------------------------------------------------+
@@ -67,13 +88,13 @@ flowchart TD
     end
 
     subgraph Server["Server-Side Isolation (api/parse-expenses.ts)"]
-        Masked -->|"POST /api/parse-expenses"| Guard["Validate <= 8,000 chars & Sanitize"]
+        Masked -->|"POST /api/parse-expenses"| Guard["Rate Limit + <= 8,000 chars + XSS Strip"]
         Guard --> Gemini["@google/genai (process.env.GEMINI_API_KEY)\nStrict JSON responseSchema"]
     end
 
     subgraph Reconcile["Autonomous Client Verification"]
         Gemini --> Validator{"Valid Schema & Online?"}
-        Validator -->|"Yes"| Stage3["Stage 3: O(N log N) Integer-Paise Graph"]
+        Validator -->|"Yes"| Stage3["Stage 3: BinaryMaxHeap O(N log N) Graph"]
         Validator -->|"Timeout / Offline"| Fallback["localFallbackParser.ts\n(Veg Only / Exclusions)"]
         Fallback --> Stage3
         Stage3 --> Verify["Stage 4: Verify ∑ paid === ∑ fairShare"]
@@ -84,22 +105,44 @@ flowchart TD
 
 ---
 
-## 3. $O(N \log N)$ Integer-Paise Settlement Proof
+## 4. $O(N \log N)$ Integer-Paise Settlement Proof
 
 Let $E$ be the number of expenses and $N$ be the number of unique participants.
 
-1. **Integer-Paise Invariant**: Every expense amount $a_e$ is converted to integer paise $P_e = \text{round}(a_e \times 100)$. When split among $k$ consumers, each receives $q = \lfloor P_e / k \rfloor$ paise, and the remainder $r = P_e \bmod k$ distributes $+1$ paisa to each of the first $r$ consumers. Hence:
+1. **Integer-Paise Invariant:** Every expense amount $a_e$ is converted to integer paise $P_e = \text{round}(a_e \times 100)$. When split among $k$ consumers, each receives $q = \lfloor P_e / k \rfloor$ paise, and the remainder $r = P_e \bmod k$ distributes $+1$ paisa to each of the first $r$ consumers:
    $$\sum_{i=1}^{k} \text{share}_i = kq + r = P_e \implies \sum_{p=1}^{N} \text{paid}_p = \sum_{p=1}^{N} \text{fairShare}_p \implies \sum_{p=1}^{N} \text{net}_p = 0.$$
-2. **Upper Bound on Transfers**: Partition non-zero net balances into creditors $C$ ($\text{net}_i > 0$) and debtors $D$ ($\text{net}_j < 0$). Each greedy iteration settles $s = \min(c_{\max}, |d_{\max}|)$ paise between the largest creditor and largest debtor, strictly eliminating at least one participant from $C \cup D$. Since $|C| + |D| \le N$ and the final step clears both remaining accounts simultaneously, at most $N - 1$ transfers are produced.
-3. **Complexity**: `Map<string, number>` accumulation runs in $O(E \cdot K)$ where $K \le N$. Greedy creditor/debtor matching uses dual `BinaryMaxHeap` priority queues ($O(\log N)$ per `push`/`pop`), guaranteeing true $O(N \log N)$ settlement efficiency with $O(N)$ auxiliary space.
+2. **Upper Bound on Transfers:** Each greedy iteration settles $s = \min(c_{\max}, |d_{\max}|)$ paise between the largest creditor and largest debtor, strictly clearing at least one participant. Because the final step clears both remaining accounts simultaneously, at most $N - 1$ transfers are ever produced.
+3. **Complexity:** `Map<string, number>` accumulation runs in $O(E \cdot K)$ where $K \le N$. Dual `BinaryMaxHeap` priority queues perform $O(\log N)$ `push`/`pop` operations across at most $N - 1$ steps, yielding $O(N \log N)$ settlement efficiency with $O(N)$ auxiliary space.
 
 ---
 
-## 4. Modular Repository Structure
+## 5. Technology Stack
+
+| Layer | Technologies |
+| :--- | :--- |
+| **Frontend** | React 19, TypeScript (`strict: true`), Tailwind CSS v4, Motion (`reducedMotion="user"`), Lucide React |
+| **Backend & Security** | Node.js, Express, `api/rateLimiter.ts` (sliding window), HTTP CSP & security headers (`server.ts`, `vercel.json`) |
+| **AI & NLP** | `@google/genai` (`gemini-3.1-flash-lite`, strict `responseSchema`), deterministic local rule/regex fallback parser |
+| **Build & Bundling** | Vite 8 (Rolldown vendor chunking & lazy-loaded modals), `tsx` |
+| **Testing & Accessibility** | Vitest 5, React Testing Library, `jsdom`, `axe-core` (WCAG 2.1 AA audit) |
+
+---
+
+## 6. How It Works (Main Features & Usage)
+
+1. **Create or Load a Group:** Pick a campus/trip benchmark (*Goa Weekend Trip*, *Pune 4-Flatmate Monthly Bills*, *College Fest Outing*) or click **New event/trip** to define a custom event name, members, and optional bills.
+2. **Paste & Process Bills:** Switch to **Paste / Import**, paste raw WhatsApp notes (including phone numbers, UPI IDs, `"all except Rahul"`, `"veg only"`), and inspect the **Privacy Shield Banner** (`View Masked`) to verify raw PII stays strictly in browser RAM.
+3. **Manage & Split Bills:** Open **Manage Expenses** to add line items inline, toggle member participation chips, filter via debounced search, and click **Split Bill** to recompute optimal settlements instantly.
+4. **Settle & Audit:** Under **Distribution**, view minimal **Who Pays Whom** transfers, launch `upi://pay?` intents or QR dialogs, mark transfers **Paid**, copy formatted **WhatsApp** summaries, inspect per-person itemized ledgers, or export formula-safe **CSV** / **JSON** reports.
+5. **Accessible Navigation:** Supports swipe left/right tab gestures, browser **Back** history, skip-to-content link, `aria-live="polite"` status updates, keyboard focus traps inside all modals, and `prefers-reduced-motion`.
+
+---
+
+## 7. Modular Repository Structure
 
 ```text
 ├── api/
-│   ├── parse-expenses.ts        # Server-isolated Gemini endpoint (<= 8000 chars, strict schema)
+│   ├── parse-expenses.ts        # Server-isolated Gemini endpoint (<= 8000 chars, 12s timeout, strict schema)
 │   └── rateLimiter.ts           # Bounded sliding-window per-IP rate limiter (zero memory leak)
 ├── server.ts                    # Express + Vite server with CSP, security headers & rate limiting
 ├── src/
@@ -119,20 +162,20 @@ Let $E$ be the number of expenses and $N$ be the number of unique participants.
 │   │   ├── Header.tsx           # Semantic header/nav, back history, spring tab switcher
 │   │   ├── PrivacyShieldBanner.tsx # aria-live="polite" local PII protection indicator & modal
 │   │   ├── ExpenseInputPanel.tsx # Accessible paste/import console with 8000-char guard
-│   │   ├── TransferDistributionCard.tsx # Who-Pays-Whom cards, safe UPI links, QR modal
+│   │   ├── TransferDistributionCard.tsx # Who-Pays-Whom cards, Mark Paid, safe UPI links, QR modal
 │   │   ├── ExpenseManagerTable.tsx # Inline bill manager, debounced search, Split Bill CTA
 │   │   ├── PersonAuditLedger.tsx # Searchable WCAG 2.1 AA audit table with drawers
-│   │   ├── NewTripModal.tsx     # Accessible custom event/trip creation modal
+│   │   ├── NewTripModal.tsx     # Lazy-loaded accessible custom event/trip creation modal
 │   │   └── ErrorBoundary.tsx    # Fault-tolerant React error boundary
 │   ├── data/
 │   │   └── sampleScenarios.ts   # Benchmark scenarios (Goa Trip, Pune Flatmates, College Fest)
-│   └── App.tsx                  # Clean top-level container with semantic landmarks
+│   └── App.tsx                  # Top-level container with landmarks & MotionConfig reduced-motion
 ├── tests/
 │   ├── piiSanitizer.test.ts     # UPI, phone, email, UTR, XSS & restoration unit tests
 │   ├── settlementGraph.test.ts  # Cyclic debts, paise precision, anomalies & WhatsApp summary tests
 │   ├── expenseAgent.test.ts     # Offline rules, schema validation, zero-leak fetch & timeout tests
-│   ├── apiParseExpenses.test.ts # API handler validation, rate limiter, CSV injection & 500-user scale tests
-│   └── uiAccessibility.test.tsx # React DOM, focus-trap keyboard nav & axe-core WCAG 2.1 AA tests
+│   ├── apiParseExpenses.test.ts # Express HTTP socket, rate limiter, CSV injection & 500-user scale tests
+│   └── uiAccessibility.test.tsx # E2E bill-to-split workflow, focus-trap nav & axe-core WCAG 2.1 AA tests
 ├── SECURITY.md                  # Threat model, rate limiting & CSP policy
 ├── vercel.json                  # Production HTTP security headers
 └── .env.example                 # Safe environment variable template
@@ -140,23 +183,39 @@ Let $E$ be the number of expenses and $N$ be the number of unique participants.
 
 ---
 
-## 5. Local Setup & Verification
+## 8. Deployment Instructions (Running Locally)
 
 ```bash
-# 1. Install dependencies
+# 1. Clone the repository and install dependencies
 npm install
 
-# 2. Configure optional server-side Gemini key
+# 2. Configure optional server-side Gemini key (app also runs 100% offline without a key)
 cp .env.example .env
-# Add GEMINI_API_KEY=<your-key> inside .env (never commit .env)
+# Edit .env and set GEMINI_API_KEY=<your-api-key> (never commit .env)
 
 # 3. Start full-stack dev server on http://localhost:3000
 npm run dev
 
-# 4. Run offline Vitest suite (zero external API calls required)
+# 4. Run full offline Vitest suite (41 tests across 5 suites, zero external API calls)
 npm test
 
 # 5. Run strict TypeScript check & production build
 npm run typecheck
 npm run build
+npm start
 ```
+
+---
+
+## 9. Assumptions & Limitations
+
+* **Currency Normalization:** Calculations and UPI deep links (`cu=INR`) operate in Indian Rupees (₹) with integer-paisa precision; multi-currency FX conversion is outside current scope.
+* **Ephemeral Client Privacy:** By design, raw PII token maps and trip edits stay in browser RAM (never persisted to external databases or third-party servers) to uphold zero-knowledge privacy; refreshing the page resets unsaved sessions unless exported via **Export CSV** / **Export JSON** or copied via **WhatsApp Summary**.
+* **Unambiguous Natural Language:** While `gemini-3.1-flash-lite` and the deterministic offline fallback handle common chat shorthand (`"paid by"`, `"veg only"`, `"all except"`), highly ambiguous or multi-payer split lines default to flagging an anomaly for one-click review in **Manage Expenses**.
+* **In-Memory Rate Limiting:** The built-in `api/rateLimiter.ts` sliding window guards single-instance Node/Express deployments cleanly; multi-region serverless clusters should pair it with an edge/Redis store for global quota sharing.
+
+---
+
+## 10. Live Application Link
+
+* **Live Preview / App URL:** [https://ais-pre-l5lv2i6z4li5zct2ykbr2g-297938240893.asia-east1.run.app](https://ais-pre-l5lv2i6z4li5zct2ykbr2g-297938240893.asia-east1.run.app)

@@ -76,7 +76,7 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
             <h1 className="text-lg font-extrabold text-[#39313c]">
               Something went wrong
             </h1>
-            <p className="text-xs font-medium text-[#675c68]">
+            <p className="text-xs font-medium text-[#564b57]">
               An unexpected display issue occurred. Your expense calculations remain safely isolated in browser memory.
             </p>
             <button

@@ -65,7 +65,7 @@ export const PrivacyShieldBanner: React.FC<PrivacyShieldBannerProps> = ({ piiRes
       <div
         role="status"
         aria-live="polite"
-        className="flex items-center justify-between gap-2 rounded-2xl border border-[#cfc6ca]/50 bg-[#f7f4ef]/75 px-3.5 py-2 text-[11px] text-[#675c68]"
+        className="flex items-center justify-between gap-2 rounded-2xl border border-[#cfc6ca]/50 bg-[#f7f4ef]/75 px-3.5 py-2 text-[11px] text-[#564b57]"
       >
         <div className="flex items-center space-x-2 min-w-0">
           <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-[#492564]" aria-hidden="true" />
@@ -128,14 +128,14 @@ export const PrivacyShieldBanner: React.FC<PrivacyShieldBannerProps> = ({ piiRes
               <button
                 type="button"
                 onClick={closeModal}
-                className="rounded-xl p-1.5 text-[#675c68] hover:bg-[#e3dcd4] transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#492564]"
+                className="rounded-xl p-1.5 text-[#564b57] hover:bg-[#e3dcd4] transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#492564]"
                 aria-label="Close masked details dialog"
               >
                 <X className="h-4 w-4" aria-hidden="true" />
               </button>
             </div>
 
-            <p className="mt-3 text-xs text-[#675c68]">
+            <p className="mt-3 text-xs text-[#564b57]">
               These identifiers were replaced with temporary local tokens in browser memory so raw
               UPI handles, phone numbers, and account numbers never leave your device.
             </p>
@@ -153,7 +153,7 @@ export const PrivacyShieldBanner: React.FC<PrivacyShieldBannerProps> = ({ piiRes
                       {item.type}
                     </span>
                   </div>
-                  <span className="font-mono text-[11px] text-[#675c68] truncate max-w-[180px]">
+                  <span className="font-mono text-[11px] text-[#564b57] truncate max-w-[180px]">
                     {item.original}
                   </span>
                 </li>

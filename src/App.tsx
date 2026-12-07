@@ -3,18 +3,21 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React from 'react';
+import React, { Suspense, lazy } from 'react';
 import { FileSpreadsheet, Download } from 'lucide-react';
-import { motion, AnimatePresence } from 'motion/react';
+import { motion, AnimatePresence, MotionConfig } from 'motion/react';
 import { ErrorBoundary } from './components/ErrorBoundary.tsx';
 import { Header } from './components/Header.tsx';
 import { ExpenseInputPanel } from './components/ExpenseInputPanel.tsx';
 import { TransferDistributionCard } from './components/TransferDistributionCard.tsx';
 import { ExpenseManagerTable } from './components/ExpenseManagerTable.tsx';
 import { PersonAuditLedger } from './components/PersonAuditLedger.tsx';
-import { NewTripModal } from './components/NewTripModal.tsx';
 import { SAMPLE_SCENARIOS } from './data/sampleScenarios.ts';
 import { useExpenseWorkspace } from './hooks/useExpenseWorkspace.ts';
+
+const NewTripModal = lazy(() =>
+  import('./components/NewTripModal.tsx').then((mod) => ({ default: mod.NewTripModal }))
+);
 
 /**
  * Main interactive SplitFair AI workspace coordinating expense ingestion,
@@ -107,14 +110,14 @@ function SplitFairWorkspace(): React.ReactElement {
           <section aria-label="Trip Overview" className="glass-card rounded-3xl p-5 sm:p-6">
             <div className="flex flex-col space-y-4 lg:flex-row lg:items-center lg:justify-between lg:space-y-0 gap-4">
               <div className="min-w-0 flex-1">
-                <span className="text-[11px] font-bold uppercase tracking-wider text-[#675c68]">
+                <span className="text-[11px] font-bold uppercase tracking-wider text-[#564b57]">
                   Current Group
                 </span>
                 <h1 className="text-xl sm:text-2xl font-black tracking-tight text-[#39313c] truncate">
                   {parsedGroup ? parsedGroup.title : 'Group Expenses'}
                 </h1>
                 {memberSummaryLine && (
-                  <p className="mt-1 text-xs font-medium text-[#675c68] truncate">
+                  <p className="mt-1 text-xs font-medium text-[#564b57] truncate">
                     {memberSummaryLine}
                   </p>
                 )}
@@ -126,7 +129,7 @@ function SplitFairWorkspace(): React.ReactElement {
                 aria-label="Sample trip scenarios"
                 className="flex flex-wrap items-center gap-1.5 shrink-0 bg-[#f0eaf5]/70 p-1.5 rounded-2xl border border-[#cfc6ca]/40 backdrop-blur-md"
               >
-                <span className="text-xs font-semibold text-[#675c68] px-2 hidden sm:inline">
+                <span className="text-xs font-semibold text-[#564b57] px-2 hidden sm:inline">
                   Sample trips:
                 </span>
                 {SAMPLE_SCENARIOS.map((sc) => {
@@ -164,25 +167,25 @@ function SplitFairWorkspace(): React.ReactElement {
             {settlementResult && (
               <div className="mt-6 grid grid-cols-1 gap-3 sm:grid-cols-3 border-t border-[#cfc6ca]/30 pt-5">
                 <div className="glass-panel rounded-2xl p-4 shadow-xs">
-                  <span className="text-[11px] font-bold uppercase tracking-wider text-[#675c68]">
+                  <span className="text-[11px] font-bold uppercase tracking-wider text-[#564b57]">
                     Total Group Spend
                   </span>
                   <div className="mt-1 text-2xl font-black text-[#39313c] tabular-nums">
                     ₹{settlementResult.totalTripCost.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
                   </div>
-                  <span className="text-[11px] font-medium text-[#675c68]">
+                  <span className="text-[11px] font-medium text-[#564b57]">
                     Across {parsedGroup?.expenses.length || 0} line items
                   </span>
                 </div>
 
                 <div className="glass-panel rounded-2xl p-4 shadow-xs">
-                  <span className="text-[11px] font-bold uppercase tracking-wider text-[#675c68]">
+                  <span className="text-[11px] font-bold uppercase tracking-wider text-[#564b57]">
                     Group Members
                   </span>
                   <div className="mt-1 text-2xl font-black text-[#39313c] tabular-nums">
                     {parsedGroup?.participants.length || 0}
                   </div>
-                  <span className="text-[11px] font-medium text-[#675c68]">
+                  <span className="text-[11px] font-medium text-[#564b57]">
                     Sharing expenses
                   </span>
                 </div>
@@ -276,23 +279,27 @@ function SplitFairWorkspace(): React.ReactElement {
         </div>
       </main>
 
-      {/* New Event / Trip Creation Modal */}
-      <NewTripModal
-        isOpen={isNewTripModalOpen}
-        onClose={() => setIsNewTripModalOpen(false)}
-        onCreateTrip={handleCreateNewTrip}
-      />
+      {/* New Event / Trip Creation Modal (lazy-loaded on demand) */}
+      <Suspense fallback={null}>
+        {isNewTripModalOpen && (
+          <NewTripModal
+            isOpen={isNewTripModalOpen}
+            onClose={() => setIsNewTripModalOpen(false)}
+            onCreateTrip={handleCreateNewTrip}
+          />
+        )}
+      </Suspense>
 
       {/* Semantic Footer Landmark */}
       <footer
         role="contentinfo"
-        className="border-t border-[#cfc6ca]/35 bg-white/50 backdrop-blur-md py-6 text-center text-xs text-[#675c68]"
+        className="border-t border-[#cfc6ca]/35 bg-white/50 backdrop-blur-md py-6 text-center text-xs text-[#564b57]"
       >
         <div className="mx-auto max-w-6xl px-4">
           <p className="font-bold text-[#39313c]">
             SplitFair • Minimal Cash Flow &amp; Expense Distribution
           </p>
-          <p className="mt-1 text-[11px] font-medium text-[#675c68]">
+          <p className="mt-1 text-[11px] font-medium text-[#564b57]">
             Balanced calculations with paise precision • Swipe left/right to switch tabs
           </p>
         </div>
@@ -302,14 +309,16 @@ function SplitFairWorkspace(): React.ReactElement {
 }
 
 /**
- * Root App component wrapped in an accessible ErrorBoundary.
+ * Root App component wrapped in an accessible ErrorBoundary and MotionConfig reduced-motion boundary.
  *
  * @returns Root React element
  */
 export default function App(): React.ReactElement {
   return (
     <ErrorBoundary>
-      <SplitFairWorkspace />
+      <MotionConfig reducedMotion="user">
+        <SplitFairWorkspace />
+      </MotionConfig>
     </ErrorBoundary>
   );
 }

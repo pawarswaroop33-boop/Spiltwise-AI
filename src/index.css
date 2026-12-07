@@ -101,3 +101,22 @@
 .btn-chip:active:not(:disabled) {
   transform: translateY(0px) scale(0.97);
 }
+
+/* WCAG 2.1 AA Vestibular Accessibility: respect user reduced-motion preference */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+
+  .glass-card-hover:hover,
+  .btn-plum:hover:not(:disabled),
+  .btn-secondary:hover:not(:disabled),
+  .btn-chip:hover:not(:disabled) {
+    transform: none;
+  }
+}

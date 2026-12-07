@@ -65,10 +65,25 @@ export const TransferDistributionCard: React.FC<TransferDistributionCardProps> =
   participantUPIs,
 }) => {
   const [copied, setCopied] = useState(false);
+  const [settledIds, setSettledIds] = useState<Set<string>>(() => new Set());
   const [activeQrTransfer, setActiveQrTransfer] = useState<SettlementTransfer | null>(null);
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const qrDialogRef = useRef<HTMLDivElement>(null);
   const closeQrModal = useCallback(() => setActiveQrTransfer(null), []);
+
+  // Reset local settled markers when result transfer list changes
+  useEffect(() => {
+    setSettledIds(new Set());
+  }, [result]);
+
+  const toggleSettled = useCallback((id: string): void => {
+    setSettledIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }, []);
 
   // Clean up clipboard feedback timer on unmount
   useEffect(() => {
@@ -115,9 +130,12 @@ export const TransferDistributionCard: React.FC<TransferDistributionCardProps> =
           <h2 className="text-base font-extrabold text-[#39313c]">
             Who Pays Whom
           </h2>
-          <p className="text-xs font-medium text-[#675c68]">
+          <p className="text-xs font-medium text-[#564b57]">
             Simplified into {result.simplifiedTransfersCount} direct transfer
-            {result.simplifiedTransfersCount === 1 ? '' : 's'} to settle all group dues
+            {result.simplifiedTransfersCount === 1 ? '' : 's'}
+            {settledIds.size > 0
+              ? ` • ${settledIds.size} of ${result.transfers.length} marked paid`
+              : ' • Verified to exact paisa balance'}
           </p>
         </div>
 
@@ -157,7 +175,7 @@ export const TransferDistributionCard: React.FC<TransferDistributionCardProps> =
           <h3 className="mt-3 text-sm font-bold text-[#39313c]">
             All Balances Fully Settled!
           </h3>
-          <p className="mt-1 text-xs text-[#675c68]">
+          <p className="mt-1 text-xs text-[#564b57]">
             Everyone has paid their exact fair share. No pending transfers needed.
           </p>
         </div>
@@ -166,12 +184,15 @@ export const TransferDistributionCard: React.FC<TransferDistributionCardProps> =
           {result.transfers.map((tx) => {
             const upiId = participantUPIs[tx.to] || tx.toUpiId;
             const safeUpiLink = isSafeUpiUri(tx.upiLink) ? tx.upiLink : undefined;
+            const isSettled = settledIds.has(tx.id);
 
             return (
               <article
                 key={tx.id}
-                aria-label={`${tx.from} pays ${tx.to} ₹${tx.amount.toFixed(2)}`}
-                className="group relative flex flex-col justify-between rounded-3xl glass-card p-5 glass-card-hover"
+                aria-label={`${tx.from} pays ${tx.to} ₹${tx.amount.toFixed(2)}${isSettled ? ' (Settled)' : ''}`}
+                className={`group relative flex flex-col justify-between rounded-3xl glass-card p-5 glass-card-hover ${
+                  isSettled ? 'opacity-75 ring-1 ring-[#492564]/30' : ''
+                }`}
               >
                 <div>
                   {/* Payer and Receiver Initials & Names */}
@@ -184,7 +205,7 @@ export const TransferDistributionCard: React.FC<TransferDistributionCardProps> =
                         <span className="block truncate text-xs font-bold text-[#39313c]">
                           {tx.from}
                         </span>
-                        <span className="text-[10px] font-semibold text-[#675c68]">
+                        <span className="text-[10px] font-semibold text-[#564b57]">
                           Pays
                         </span>
                       </div>
@@ -210,7 +231,7 @@ export const TransferDistributionCard: React.FC<TransferDistributionCardProps> =
                   {/* Prominent Amount */}
                   <div className="mt-4 flex items-baseline justify-between border-t border-[#e3dcd4] pt-3 gap-2">
                     <div className="min-w-0">
-                      <span className="text-[10px] uppercase font-bold tracking-wider text-[#675c68]">
+                      <span className="text-[10px] uppercase font-bold tracking-wider text-[#564b57]">
                         Amount to Transfer
                       </span>
                       <div className="text-2xl font-black tracking-tight text-[#39313c] tabular-nums">
@@ -241,10 +262,26 @@ export const TransferDistributionCard: React.FC<TransferDistributionCardProps> =
                       <ExternalLink className="h-3 w-3 shrink-0" aria-hidden="true" />
                     </a>
                   ) : (
-                    <div className="flex-1 min-w-0 rounded-xl bg-[#e3dcd4]/50 py-2.5 px-2 text-center text-[11px] font-medium text-[#675c68] truncate">
+                    <div className="flex-1 min-w-0 rounded-xl bg-[#e3dcd4]/50 py-2.5 px-2 text-center text-[11px] font-medium text-[#564b57] truncate">
                       Transfer via UPI or NetBanking
                     </div>
                   )}
+
+                  <button
+                    type="button"
+                    onClick={() => toggleSettled(tx.id)}
+                    aria-pressed={isSettled}
+                    aria-label={isSettled ? `Mark transfer from ${tx.from} to ${tx.to} as pending` : `Mark transfer from ${tx.from} to ${tx.to} as settled`}
+                    className={`shrink-0 h-10 px-3 inline-flex items-center justify-center space-x-1 rounded-xl text-xs font-bold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#492564] focus-visible:ring-offset-2 ${
+                      isSettled
+                        ? 'bg-[#492564] text-white shadow-xs'
+                        : 'btn-secondary text-[#39313c]'
+                    }`}
+                    title={isSettled ? 'Settled' : 'Mark as settled'}
+                  >
+                    <Check className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>{isSettled ? 'Paid' : 'Mark Paid'}</span>
+                  </button>
 
                   <button
                     type="button"
@@ -284,7 +321,7 @@ export const TransferDistributionCard: React.FC<TransferDistributionCardProps> =
               <button
                 type="button"
                 onClick={closeQrModal}
-                className="rounded-xl p-1 text-[#675c68] hover:bg-[#e3dcd4] transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#492564]"
+                className="rounded-xl p-1 text-[#564b57] hover:bg-[#e3dcd4] transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#492564]"
                 aria-label="Close QR dialog"
               >
                 <X className="h-4 w-4" aria-hidden="true" />
@@ -305,7 +342,7 @@ export const TransferDistributionCard: React.FC<TransferDistributionCardProps> =
                 <div className="text-2xl font-black text-[#39313c] tabular-nums">
                   ₹{activeQrTransfer.amount.toFixed(2)}
                 </div>
-                <p className="text-xs text-[#675c68]">
+                <p className="text-xs text-[#564b57]">
                   Paying <strong className="text-[#39313c]">{activeQrTransfer.to}</strong>
                 </p>
                 {activeQrTransfer.toUpiId && (

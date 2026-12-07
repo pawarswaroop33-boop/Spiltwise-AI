@@ -6,6 +6,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Plus, Trash2, Check, Scale, ArrowRight, Sparkles, Search } from 'lucide-react';
 import { ExpenseCategory, ExpenseItem } from '../types/expense.ts';
+import { stripHtmlTags } from '../utils/piiSanitizer.ts';
 
 /**
  * Props for the ExpenseManagerTable component.
@@ -46,6 +47,7 @@ export const ExpenseManagerTable: React.FC<ExpenseManagerTableProps> = ({
   const [category, setCategory] = useState<ExpenseCategory>('Food');
   const [searchInput, setSearchInput] = useState('');
   const [debouncedQuery, setDebouncedQuery] = useState('');
+  const [formError, setFormError] = useState('');
 
   // Keep selected payer synchronized when active group changes
   useEffect(() => {
@@ -65,12 +67,21 @@ export const ExpenseManagerTable: React.FC<ExpenseManagerTableProps> = ({
   const handleAdd = useCallback(
     (e: React.FormEvent): void => {
       e.preventDefault();
+      const cleanedDesc = stripHtmlTags(desc).trim().slice(0, 120);
       const num = parseFloat(amount);
-      if (!desc.trim() || !Number.isFinite(num) || num <= 0) return;
+
+      if (!cleanedDesc) {
+        setFormError('Please enter a valid bill description.');
+        return;
+      }
+      if (!Number.isFinite(num) || num <= 0 || num > 10_000_000) {
+        setFormError('Please enter an amount between ₹0.01 and ₹1,00,00,000.');
+        return;
+      }
 
       const newItem: ExpenseItem = {
         id: `exp-${Date.now()}`,
-        description: desc.trim(),
+        description: cleanedDesc,
         amount: Math.round(num * 100) / 100,
         paidBy: payer.trim() || allParticipants[0] || 'Unknown',
         splitBetween: [...allParticipants],
@@ -80,6 +91,7 @@ export const ExpenseManagerTable: React.FC<ExpenseManagerTableProps> = ({
       onUpdateExpenses([newItem, ...expenses]);
       setDesc('');
       setAmount('');
+      setFormError('');
     },
     [amount, desc, payer, allParticipants, category, expenses, onUpdateExpenses]
   );
@@ -129,12 +141,12 @@ export const ExpenseManagerTable: React.FC<ExpenseManagerTableProps> = ({
           <h2 className="text-base font-extrabold text-[#39313c]">
             Add New Expense
           </h2>
-          <p className="text-xs font-medium text-[#675c68]">
+          <p className="text-xs font-medium text-[#564b57]">
             Add a bill item to automatically recompute everyone’s balance and cash flow
           </p>
         </div>
 
-        <form onSubmit={handleAdd} className="mt-4 space-y-3">
+        <form noValidate onSubmit={handleAdd} className="mt-4 space-y-3">
           <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-12">
             <div className="sm:col-span-2 lg:col-span-4">
               <label htmlFor="exp-desc" className="sr-only">
@@ -143,10 +155,14 @@ export const ExpenseManagerTable: React.FC<ExpenseManagerTableProps> = ({
               <input
                 id="exp-desc"
                 type="text"
+                maxLength={120}
                 value={desc}
-                onChange={(e) => setDesc(e.target.value)}
+                onChange={(e) => {
+                  setDesc(e.target.value);
+                  if (formError) setFormError('');
+                }}
                 placeholder="Description (e.g. Beach Shack Dinner, Uber XL)"
-                className="w-full rounded-xl border border-[#cfc6ca] bg-[#f7f4ef] px-3.5 py-2.5 text-xs text-[#39313c] placeholder:text-[#675c68] focus:border-[#492564] focus:bg-white focus:outline-none focus-visible:ring-2 focus-visible:ring-[#492564]/40 transition"
+                className="w-full rounded-xl border border-[#cfc6ca] bg-[#f7f4ef] px-3.5 py-2.5 text-xs text-[#39313c] placeholder:text-[#564b57] focus:border-[#492564] focus:bg-white focus:outline-none focus-visible:ring-2 focus-visible:ring-[#492564]/40 transition"
                 required
               />
             </div>
@@ -160,10 +176,14 @@ export const ExpenseManagerTable: React.FC<ExpenseManagerTableProps> = ({
                 type="number"
                 step="0.01"
                 min="0.01"
+                max="10000000"
                 value={amount}
-                onChange={(e) => setAmount(e.target.value)}
+                onChange={(e) => {
+                  setAmount(e.target.value);
+                  if (formError) setFormError('');
+                }}
                 placeholder="Amount (₹)"
-                className="w-full rounded-xl border border-[#cfc6ca] bg-[#f7f4ef] px-3.5 py-2.5 text-xs text-[#39313c] placeholder:text-[#675c68] focus:border-[#492564] focus:bg-white focus:outline-none focus-visible:ring-2 focus-visible:ring-[#492564]/40 transition tabular-nums"
+                className="w-full rounded-xl border border-[#cfc6ca] bg-[#f7f4ef] px-3.5 py-2.5 text-xs text-[#39313c] placeholder:text-[#564b57] focus:border-[#492564] focus:bg-white focus:outline-none focus-visible:ring-2 focus-visible:ring-[#492564]/40 transition tabular-nums"
                 required
               />
             </div>
@@ -214,6 +234,14 @@ export const ExpenseManagerTable: React.FC<ExpenseManagerTableProps> = ({
               </button>
             </div>
           </div>
+          {formError && (
+            <p
+              role="alert"
+              className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-800"
+            >
+              {formError}
+            </p>
+          )}
         </form>
       </div>
 
@@ -231,7 +259,7 @@ export const ExpenseManagerTable: React.FC<ExpenseManagerTableProps> = ({
 
           <div className="relative w-full sm:w-64 shrink-0">
             <Search
-              className="absolute left-3.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#675c68]"
+              className="absolute left-3.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#564b57]"
               aria-hidden="true"
             />
             <input
@@ -240,13 +268,13 @@ export const ExpenseManagerTable: React.FC<ExpenseManagerTableProps> = ({
               onChange={(e) => setSearchInput(e.target.value)}
               placeholder="Search bills, payer, category..."
               aria-label="Search group bills"
-              className="w-full rounded-xl border border-[#cfc6ca] bg-[#f7f4ef] py-2 pl-9 pr-3 text-xs text-[#39313c] placeholder:text-[#675c68] focus:border-[#492564] focus:bg-white focus:outline-none focus-visible:ring-2 focus-visible:ring-[#492564]/40 transition"
+              className="w-full rounded-xl border border-[#cfc6ca] bg-[#f7f4ef] py-2 pl-9 pr-3 text-xs text-[#39313c] placeholder:text-[#564b57] focus:border-[#492564] focus:bg-white focus:outline-none focus-visible:ring-2 focus-visible:ring-[#492564]/40 transition"
             />
           </div>
         </div>
 
         {filteredExpenses.length === 0 ? (
-          <div className="py-10 text-center text-xs font-medium text-[#675c68]">
+          <div className="py-10 text-center text-xs font-medium text-[#564b57]">
             {expenses.length === 0
               ? 'No expenses recorded yet. Use the form above or paste notes to add bills.'
               : `No bills found matching "${debouncedQuery}".`}
@@ -263,7 +291,7 @@ export const ExpenseManagerTable: React.FC<ExpenseManagerTableProps> = ({
                     <span className="shrink-0 rounded-lg bg-[#e3dcd4]/80 px-2 py-0.5 text-[10px] font-bold text-[#39313c]">
                       {item.category}
                     </span>
-                    <span className="hidden sm:inline shrink-0 text-xs text-[#675c68]">
+                    <span className="hidden sm:inline shrink-0 text-xs text-[#564b57]">
                       • Paid by <strong className="text-[#39313c]">{item.paidBy}</strong>
                     </span>
                   </div>
@@ -275,7 +303,7 @@ export const ExpenseManagerTable: React.FC<ExpenseManagerTableProps> = ({
                     <button
                       type="button"
                       onClick={() => handleDelete(item.id)}
-                      className="btn-secondary rounded-xl p-1.5 text-[#675c68] hover:text-rose-600 hover:border-rose-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#492564]"
+                      className="btn-secondary rounded-xl p-1.5 text-[#564b57] hover:text-rose-600 hover:border-rose-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#492564]"
                       aria-label={`Delete ${item.description}`}
                     >
                       <Trash2 className="h-4 w-4" aria-hidden="true" />
@@ -284,7 +312,7 @@ export const ExpenseManagerTable: React.FC<ExpenseManagerTableProps> = ({
                 </div>
 
                 {/* Mobile visible payer text */}
-                <div className="sm:hidden text-[11px] text-[#675c68]">
+                <div className="sm:hidden text-[11px] text-[#564b57]">
                   Paid by <strong className="text-[#39313c]">{item.paidBy}</strong>
                 </div>
 
@@ -294,7 +322,7 @@ export const ExpenseManagerTable: React.FC<ExpenseManagerTableProps> = ({
                   aria-label={`Members splitting ${item.description}`}
                   className="flex flex-wrap items-center gap-1.5 pt-0.5"
                 >
-                  <span className="text-[10px] font-bold uppercase text-[#675c68] mr-0.5">
+                  <span className="text-[10px] font-bold uppercase text-[#564b57] mr-0.5">
                     Split with:
                   </span>
                   {allParticipants.map((member) => {
@@ -308,7 +336,7 @@ export const ExpenseManagerTable: React.FC<ExpenseManagerTableProps> = ({
                         className={`btn-chip inline-flex items-center space-x-1 rounded-lg px-2.5 py-1 text-[11px] font-semibold border focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#492564] ${
                           isIncluded
                             ? 'bg-[#492564]/10 text-[#492564] border-[#492564]/30 shadow-xs'
-                            : 'bg-[#e3dcd4]/40 text-[#675c68] line-through border-[#cfc6ca]/50'
+                            : 'bg-[#e3dcd4]/40 text-[#564b57] line-through border-[#cfc6ca]/50'
                         }`}
                       >
                         {isIncluded && (
@@ -335,7 +363,7 @@ export const ExpenseManagerTable: React.FC<ExpenseManagerTableProps> = ({
                 Ready to Settle?
               </h4>
             </div>
-            <p className="text-xs font-medium text-[#675c68] mt-1">
+            <p className="text-xs font-medium text-[#564b57] mt-1">
               Click &quot;Split Bill&quot; to calculate optimal bilateral transfers and view the distribution for all respected members.
             </p>
           </div>

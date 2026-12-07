@@ -4,7 +4,9 @@
  */
 
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import type { AddressInfo } from 'net';
 import type { Request, Response } from 'express';
+import { createApp } from '../server.ts';
 import parseExpensesHandler, {
   MAX_INPUT_CHARS,
   sanitizeServerInput,
@@ -198,5 +200,41 @@ describe('Server API Security, Rate Limiting, Exports & Scale Efficiency', () =>
       0
     );
     expect(netSumPaise).toBe(0);
+  });
+
+  it('serves /api/health and enforces HTTP security headers & rate-limit metadata over live Express HTTP', async () => {
+    const app = createApp();
+    const server = app.listen(0, '127.0.0.1');
+
+    try {
+      await new Promise<void>((resolve, reject) => {
+        server.once('listening', () => resolve());
+        server.once('error', (err) => reject(err));
+      });
+      const address = server.address() as AddressInfo;
+      const baseUrl = `http://127.0.0.1:${address.port}`;
+
+      const healthRes = await fetch(`${baseUrl}/api/health`);
+      expect(healthRes.status).toBe(200);
+      expect(healthRes.headers.get('content-security-policy')).toContain("default-src 'self'");
+      expect(healthRes.headers.get('x-content-type-options')).toBe('nosniff');
+      expect(healthRes.headers.get('cross-origin-resource-policy')).toBe('same-origin');
+
+      const healthJson = (await healthRes.json()) as { status: string; geminiConfigured: boolean };
+      expect(healthJson.status).toBe('healthy');
+      expect(healthJson.geminiConfigured).toBe(false);
+
+      const parseRes = await fetch(`${baseUrl}/api/parse-expenses`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ rawText: 'Arjun paid 600 for lunch' }),
+      });
+      expect(parseRes.status).toBe(200);
+      expect(parseRes.headers.get('x-ratelimit-remaining')).toBeTruthy();
+      const parseJson = (await parseRes.json()) as { fallbackRequired?: boolean };
+      expect(parseJson.fallbackRequired).toBe(true);
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
   });
 });

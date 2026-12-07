@@ -16,6 +16,7 @@ export const MAX_INPUT_CHARS = 8000;
  */
 export const GEMINI_MODEL = 'gemini-3.1-flash-lite';
 
+const SERVER_AI_TIMEOUT_MS = 12_000;
 const STRIP_BLOCK_TAGS = ['script', 'iframe', 'embed', 'object', 'style'] as const;
 
 /**
@@ -89,7 +90,8 @@ CRITICAL RULES:
 5. If an item says "split all" or no restriction is specified, include ALL group participants in splitBetween.
 6. Categorize each item into: Food, Stay, Travel, Groceries, Utilities, Entertainment, or Other.
 7. Flag any detected anomalies (duplicate payments, zero participants, ambiguous wording) in the anomalies array.
-8. Preserve pre-redacted privacy tokens like [UPI_1], [PHONE_1], [EMAIL_1], [UTR_1] exactly as provided without inventing personal details.`;
+8. Preserve pre-redacted privacy tokens like [UPI_1], [PHONE_1], [EMAIL_1], [UTR_1] exactly as provided without inventing personal details.
+9. Responsible AI boundary: Extract ONLY factual expense data explicitly present in the input text; never fabricate amounts, invent participants, or output financial/legal advice.`;
 
 /**
  * Strict JSON schema enforced on Gemini structured output.
@@ -212,18 +214,32 @@ async function callGeminiExpenseAgent(
     },
   });
 
-  const response = await ai.models.generateContent({
-    model: GEMINI_MODEL,
-    contents: sanitizedText,
-    config: {
-      systemInstruction: EXPENSE_AGENT_SYSTEM_PROMPT,
-      responseMimeType: 'application/json',
-      responseSchema: EXPENSE_RESPONSE_SCHEMA,
-    },
-  });
+  let timeoutHandle: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const response = await Promise.race([
+      ai.models.generateContent({
+        model: GEMINI_MODEL,
+        contents: sanitizedText,
+        config: {
+          systemInstruction: EXPENSE_AGENT_SYSTEM_PROMPT,
+          responseMimeType: 'application/json',
+          responseSchema: EXPENSE_RESPONSE_SCHEMA,
+        },
+      }),
+      new Promise<never>((_, reject) => {
+        timeoutHandle = setTimeout(() => {
+          reject(new Error('Upstream AI request timed out'));
+        }, SERVER_AI_TIMEOUT_MS);
+      }),
+    ]);
 
-  if (!response.text) return null;
-  return JSON.parse(response.text) as Record<string, unknown>;
+    if (!response.text) return null;
+    return JSON.parse(response.text) as Record<string, unknown>;
+  } finally {
+    if (timeoutHandle !== undefined) {
+      clearTimeout(timeoutHandle);
+    }
+  }
 }
 
 /**

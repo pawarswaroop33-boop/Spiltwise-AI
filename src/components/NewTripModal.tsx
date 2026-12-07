@@ -7,6 +7,7 @@ import React, { useRef, useState } from 'react';
 import { X, Plus, ArrowLeft } from 'lucide-react';
 import { motion } from 'motion/react';
 import { useFocusTrap } from '../hooks/useFocusTrap.ts';
+import { stripHtmlTags } from '../utils/piiSanitizer.ts';
 
 /**
  * Payload emitted when creating a new custom event or trip group.
@@ -62,7 +63,7 @@ export const NewTripModal: React.FC<NewTripModalProps> = ({
 
   const handleAddMember = (nameToAdd?: string): void => {
     const raw = nameToAdd !== undefined ? nameToAdd : memberInput;
-    const trimmed = raw.trim();
+    const trimmed = stripHtmlTags(raw).trim().slice(0, 40);
     if (!trimmed) return;
 
     if (members.some((m) => m.toLowerCase() === trimmed.toLowerCase())) {
@@ -88,7 +89,8 @@ export const NewTripModal: React.FC<NewTripModalProps> = ({
 
   const handleSubmit = (e: React.FormEvent): void => {
     e.preventDefault();
-    if (!title.trim()) {
+    const cleanedTitle = stripHtmlTags(title).trim().slice(0, 80);
+    if (!cleanedTitle) {
       setErrorMsg('Please enter an event or trip name.');
       return;
     }
@@ -98,10 +100,10 @@ export const NewTripModal: React.FC<NewTripModalProps> = ({
     }
 
     onCreateTrip({
-      title: title.trim(),
+      title: cleanedTitle,
       category,
       members,
-      initialNotes: initialNotes.trim() || undefined,
+      initialNotes: initialNotes.trim().slice(0, 2000) || undefined,
     });
 
     setTitle('');
@@ -134,7 +136,7 @@ export const NewTripModal: React.FC<NewTripModalProps> = ({
             <button
               type="button"
               onClick={onClose}
-              className="rounded-xl p-1.5 text-[#675c68] hover:bg-[#e3dcd4] transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#492564]"
+              className="rounded-xl p-1.5 text-[#564b57] hover:bg-[#e3dcd4] transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#492564]"
               aria-label="Back and close dialog"
             >
               <ArrowLeft className="h-4 w-4" aria-hidden="true" />
@@ -146,7 +148,7 @@ export const NewTripModal: React.FC<NewTripModalProps> = ({
           <button
             type="button"
             onClick={onClose}
-            className="rounded-xl p-1.5 text-[#675c68] hover:bg-[#e3dcd4] transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#492564]"
+            className="rounded-xl p-1.5 text-[#564b57] hover:bg-[#e3dcd4] transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#492564]"
             aria-label="Close dialog"
           >
             <X className="h-4 w-4" aria-hidden="true" />
@@ -167,7 +169,7 @@ export const NewTripModal: React.FC<NewTripModalProps> = ({
                 if (errorMsg) setErrorMsg('');
               }}
               placeholder="e.g. Manali Weekend Trip, Flat 402 Monthly Bills"
-              className="mt-1.5 w-full rounded-xl border border-[#cfc6ca] bg-[#f7f4ef]/90 px-3.5 py-2.5 text-xs text-[#39313c] placeholder:text-[#675c68] focus:border-[#492564] focus:bg-white focus:outline-none focus-visible:ring-2 focus-visible:ring-[#492564]/40 transition shadow-inner"
+              className="mt-1.5 w-full rounded-xl border border-[#cfc6ca] bg-[#f7f4ef]/90 px-3.5 py-2.5 text-xs text-[#39313c] placeholder:text-[#564b57] focus:border-[#492564] focus:bg-white focus:outline-none focus-visible:ring-2 focus-visible:ring-[#492564]/40 transition shadow-inner"
               required
               autoFocus
             />
@@ -203,7 +205,7 @@ export const NewTripModal: React.FC<NewTripModalProps> = ({
               <label htmlFor="member-name-input" className="block text-xs font-bold text-[#39313c]">
                 Add Members <span className="text-[#492564]">*</span>
               </label>
-              <span className="text-[11px] font-semibold text-[#675c68]" aria-live="polite">
+              <span className="text-[11px] font-semibold text-[#564b57]" aria-live="polite">
                 {members.length} member{members.length !== 1 ? 's' : ''} added
               </span>
             </div>
@@ -219,7 +221,7 @@ export const NewTripModal: React.FC<NewTripModalProps> = ({
                 }}
                 onKeyDown={handleKeyDownMember}
                 placeholder="Type member name (press Enter)"
-                className="flex-1 rounded-xl border border-[#cfc6ca] bg-[#f7f4ef]/90 px-3.5 py-2 text-xs text-[#39313c] placeholder:text-[#675c68] focus:border-[#492564] focus:bg-white focus:outline-none focus-visible:ring-2 focus-visible:ring-[#492564]/40 transition shadow-inner"
+                className="flex-1 rounded-xl border border-[#cfc6ca] bg-[#f7f4ef]/90 px-3.5 py-2 text-xs text-[#39313c] placeholder:text-[#564b57] focus:border-[#492564] focus:bg-white focus:outline-none focus-visible:ring-2 focus-visible:ring-[#492564]/40 transition shadow-inner"
               />
               <button
                 type="button"
@@ -232,7 +234,7 @@ export const NewTripModal: React.FC<NewTripModalProps> = ({
             </div>
 
             <div className="mt-2 flex flex-wrap items-center gap-1">
-              <span className="text-[10px] font-bold uppercase text-[#675c68] mr-1">
+              <span className="text-[10px] font-bold uppercase text-[#564b57] mr-1">
                 Quick Add:
               </span>
               {SUGGESTED_MEMBERS.filter((s) => !members.includes(s))
@@ -274,7 +276,7 @@ export const NewTripModal: React.FC<NewTripModalProps> = ({
           <div>
             <label htmlFor="initial-notes" className="block text-xs font-bold text-[#39313c]">
               Initial Notes or Bills{' '}
-              <span className="text-[10px] font-normal text-[#675c68]">(optional)</span>
+              <span className="text-[10px] font-normal text-[#564b57]">(optional)</span>
             </label>
             <textarea
               id="initial-notes"
@@ -282,7 +284,7 @@ export const NewTripModal: React.FC<NewTripModalProps> = ({
               value={initialNotes}
               onChange={(e) => setInitialNotes(e.target.value)}
               placeholder="e.g. Hotel stay ₹12,000 paid by Rahul, Dinner ₹2,400"
-              className="mt-1.5 w-full rounded-xl border border-[#cfc6ca] bg-[#f7f4ef]/90 p-3 text-xs text-[#39313c] placeholder:text-[#675c68] focus:border-[#492564] focus:bg-white focus:outline-none focus-visible:ring-2 focus-visible:ring-[#492564]/40 transition shadow-inner"
+              className="mt-1.5 w-full rounded-xl border border-[#cfc6ca] bg-[#f7f4ef]/90 p-3 text-xs text-[#39313c] placeholder:text-[#564b57] focus:border-[#492564] focus:bg-white focus:outline-none focus-visible:ring-2 focus-visible:ring-[#492564]/40 transition shadow-inner"
             />
           </div>
 

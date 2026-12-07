@@ -74,7 +74,7 @@ export const Header: React.FC<HeaderProps> = ({
             <span className="block text-xl font-extrabold tracking-tight text-[#39313c]">
               Split<span className="text-[#492564]">Fair</span>
             </span>
-            <p className="truncate text-[11px] font-medium text-[#675c68]">
+            <p className="truncate text-[11px] font-medium text-[#564b57]">
               Bill Splitting &amp; Distribution
             </p>
           </div>
