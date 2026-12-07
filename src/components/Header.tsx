@@ -7,17 +7,38 @@ import React from 'react';
 import { Scale, Plus, ArrowLeft } from 'lucide-react';
 import { motion } from 'motion/react';
 
-interface NavbarProps {
+/**
+ * Navigation tabs supported in the main workspace.
+ */
+export type WorkspaceTab = 'distribution' | 'manage' | 'input';
+
+/**
+ * Props for the top-level Header landmark component.
+ */
+export interface HeaderProps {
   onOpenNewTripModal: () => void;
   canGoBack: boolean;
   onGoBack: () => void;
   isProcessing: boolean;
-  activeTab: 'distribution' | 'manage' | 'input';
-  setActiveTab: (tab: 'distribution' | 'manage' | 'input') => void;
+  activeTab: WorkspaceTab;
+  setActiveTab: (tab: WorkspaceTab) => void;
   hasExpenses: boolean;
 }
 
-export const Navbar: React.FC<NavbarProps> = ({
+const TAB_CONFIG: ReadonlyArray<{ id: WorkspaceTab; desktopLabel: string; mobileLabel: string }> = [
+  { id: 'distribution', desktopLabel: 'Distribution', mobileLabel: 'Distribution' },
+  { id: 'manage', desktopLabel: 'Manage Expenses', mobileLabel: 'Expenses' },
+  { id: 'input', desktopLabel: 'Paste / Import', mobileLabel: 'Paste' },
+];
+
+/**
+ * Accessible top header and navigation bar with smooth spring tab switching,
+ * back-history navigation, keyboard focus rings, and New event/trip trigger.
+ *
+ * @param props HeaderProps configuration
+ * @returns Semantic header landmark with primary navigation
+ */
+export const Header: React.FC<HeaderProps> = ({
   onOpenNewTripModal,
   canGoBack,
   onGoBack,
@@ -32,14 +53,14 @@ export const Navbar: React.FC<NavbarProps> = ({
       className="sticky top-0 z-30 border-b border-[#cfc6ca]/40 bg-white/75 backdrop-blur-xl shadow-[0_2px_16px_rgba(73,37,100,0.04)]"
     >
       <div className="mx-auto flex max-w-6xl items-center justify-between gap-3 px-4 py-3 sm:px-6">
-        {/* Brand identity & Back navigation */}
+        {/* Brand identity & back navigation */}
         <div className="flex min-w-0 items-center space-x-2.5">
           {canGoBack && (
             <button
               type="button"
               onClick={onGoBack}
-              aria-label="Go back to previous page"
-              className="btn-secondary flex h-9 w-9 shrink-0 items-center justify-center rounded-xl p-0 text-[#39313c]"
+              aria-label="Go back to previous view"
+              className="btn-secondary flex h-9 w-9 shrink-0 items-center justify-center rounded-xl p-0 text-[#39313c] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#492564] focus-visible:ring-offset-2"
               title="Go back (or swipe right)"
             >
               <ArrowLeft className="h-4 w-4" aria-hidden="true" />
@@ -54,33 +75,27 @@ export const Navbar: React.FC<NavbarProps> = ({
               Split<span className="text-[#492564]">Fair</span>
             </span>
             <p className="truncate text-[11px] font-medium text-[#675c68]">
-              Bill Splitting & Distribution
+              Bill Splitting &amp; Distribution
             </p>
           </div>
         </div>
 
-        {/* Navigation Tabs (Desktop with Smooth Sliding Pill Animation) */}
+        {/* Desktop Navigation Tabs with Spring Sliding Indicator */}
         {hasExpenses && (
           <nav
-            aria-label="Main Navigation"
+            aria-label="Primary Workspace Navigation"
             className="hidden sm:flex items-center space-x-1 rounded-2xl bg-[#f0eaf5]/80 p-1 border border-[#cfc6ca]/45 backdrop-blur-md shadow-inner"
           >
-            {(['distribution', 'manage', 'input'] as const).map((tab) => {
-              const isActive = activeTab === tab;
-              const label =
-                tab === 'distribution'
-                  ? 'Distribution'
-                  : tab === 'manage'
-                  ? 'Manage Expenses'
-                  : 'Paste / Import';
+            {TAB_CONFIG.map((tab) => {
+              const isActive = activeTab === tab.id;
 
               return (
                 <button
-                  key={tab}
+                  key={tab.id}
                   type="button"
-                  onClick={() => setActiveTab(tab)}
+                  onClick={() => setActiveTab(tab.id)}
                   aria-current={isActive ? 'page' : undefined}
-                  className="relative rounded-xl px-4 py-1.5 text-xs font-bold transition-colors duration-200"
+                  className="relative rounded-xl px-4 py-1.5 text-xs font-bold transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#492564] focus-visible:ring-offset-2"
                 >
                   {isActive && (
                     <motion.div
@@ -94,7 +109,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                       isActive ? 'text-white' : 'text-[#39313c] hover:text-[#492564]'
                     }`}
                   >
-                    {label}
+                    {tab.desktopLabel}
                   </span>
                 </button>
               );
@@ -102,14 +117,14 @@ export const Navbar: React.FC<NavbarProps> = ({
           </nav>
         )}
 
-        {/* New event/trip button */}
+        {/* New event/trip Action */}
         <div className="shrink-0 flex items-center space-x-2">
           <button
             type="button"
             onClick={onOpenNewTripModal}
             disabled={isProcessing}
             aria-label="Create a new event or trip"
-            className="btn-plum inline-flex items-center space-x-1.5 rounded-xl px-4 py-2 text-xs font-bold disabled:opacity-50"
+            className="btn-plum inline-flex items-center space-x-1.5 rounded-xl px-4 py-2 text-xs font-bold disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#492564] focus-visible:ring-offset-2"
           >
             <Plus className="h-4 w-4 shrink-0" aria-hidden="true" />
             <span className="whitespace-nowrap">New event/trip</span>
@@ -119,22 +134,20 @@ export const Navbar: React.FC<NavbarProps> = ({
 
       {/* Mobile Tab Bar with Animated Indicator */}
       {hasExpenses && (
-        <div className="flex border-t border-[#cfc6ca]/35 px-3 py-1.5 sm:hidden justify-center space-x-1.5 bg-[#f0eaf5]/60 backdrop-blur-md">
-          {(['distribution', 'manage', 'input'] as const).map((tab) => {
-            const isActive = activeTab === tab;
-            const label =
-              tab === 'distribution'
-                ? 'Distribution'
-                : tab === 'manage'
-                ? 'Expenses'
-                : 'Paste';
+        <nav
+          aria-label="Mobile Workspace Navigation"
+          className="flex border-t border-[#cfc6ca]/35 px-3 py-1.5 sm:hidden justify-center space-x-1.5 bg-[#f0eaf5]/60 backdrop-blur-md"
+        >
+          {TAB_CONFIG.map((tab) => {
+            const isActive = activeTab === tab.id;
 
             return (
               <button
-                key={tab}
+                key={tab.id}
                 type="button"
-                onClick={() => setActiveTab(tab)}
-                className="relative flex-1 rounded-xl py-2 text-center text-xs font-bold transition-colors duration-200"
+                onClick={() => setActiveTab(tab.id)}
+                aria-current={isActive ? 'page' : undefined}
+                className="relative flex-1 rounded-xl py-2 text-center text-xs font-bold transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#492564]"
               >
                 {isActive && (
                   <motion.div
@@ -148,12 +161,12 @@ export const Navbar: React.FC<NavbarProps> = ({
                     isActive ? 'text-white' : 'text-[#39313c]'
                   }`}
                 >
-                  {label}
+                  {tab.mobileLabel}
                 </span>
               </button>
             );
           })}
-        </div>
+        </nav>
       )}
     </header>
   );

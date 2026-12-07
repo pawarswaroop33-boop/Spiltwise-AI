@@ -8,9 +8,10 @@ import {
   sanitizePII,
   restorePII,
   correlateParticipantUPIs,
+  stripHtmlTags,
 } from '../src/utils/piiSanitizer.ts';
 
-describe('Stage 1: Local Zero-Leak PII Firewall (piiSanitizer)', () => {
+describe('Stage 1: Local Zero-Leak PII Firewall & XSS Sanitizer (piiSanitizer)', () => {
   it('should mask various Indian UPI ID handles into reversible tokens', () => {
     const input = 'Pay arjun@okaxis or priya.sharma@ybl or rohit99@upi or vikram@paytm';
     const result = sanitizePII(input);
@@ -55,14 +56,33 @@ describe('Stage 1: Local Zero-Leak PII Firewall (piiSanitizer)', () => {
     expect(result.sanitizedText).not.toContain('accounts@fest-symposium.org');
   });
 
-  it('should mask UTR references and Bank Account numbers', () => {
-    const input = 'UTR: 329182910291 paid to A/C: 50100234918201 with IFSC: HDFC0001234';
+  it('should mask labeled and standalone 12-digit UTR references and Bank Account numbers', () => {
+    const input =
+      'UTR: 329182910291 paid to A/C: 50100234918201 with IFSC: HDFC0001234 and raw 409182736455';
     const result = sanitizePII(input);
 
-    expect(result.detectionCounts.UTR).toBeGreaterThanOrEqual(1);
-    expect(result.detectionCounts.BANK).toBeGreaterThanOrEqual(1);
+    expect(result.detectionCounts.UTR).toBeGreaterThanOrEqual(2);
+    expect(result.detectionCounts.BANK).toBeGreaterThanOrEqual(2);
     expect(result.sanitizedText).not.toContain('329182910291');
     expect(result.sanitizedText).not.toContain('50100234918201');
+    expect(result.sanitizedText).not.toContain('409182736455');
+  });
+
+  it('should strip HTML tags, script injections, event handlers, and javascript: URIs', () => {
+    const malicious =
+      '<script>alert("xss")</script><img src=x onerror="steal()">Arjun paid 1200 for <b>Dinner</b> javascript:void(0)';
+    const stripped = stripHtmlTags(malicious);
+
+    expect(stripped).not.toContain('<script>');
+    expect(stripped).not.toContain('<img');
+    expect(stripped).not.toContain('<b>');
+    expect(stripped).not.toContain('onerror');
+    expect(stripped).not.toContain('javascript:');
+    expect(stripped).toContain('Arjun paid 1200 for Dinner');
+
+    const sanitized = sanitizePII(malicious);
+    expect(sanitized.sanitizedText).not.toContain('<script>');
+    expect(sanitized.sanitizedText).toContain('Arjun paid 1200 for Dinner');
   });
 
   it('should reversibly restore PII tokens in local browser memory', () => {

@@ -3,9 +3,8 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
-  ShieldAlert,
   ShieldCheck,
   Eye,
   X,
@@ -15,196 +14,161 @@ import {
   AtSign,
   Building,
 } from 'lucide-react';
-import { PIISanitizationResult, PIIType } from '../types/expense.ts';
+import { PiiRedactionResult, PIIType } from '../types/expense.ts';
 
-interface PrivacyShieldBannerProps {
-  piiResult: PIISanitizationResult | null;
+/**
+ * Props for the PrivacyShieldBanner component.
+ */
+export interface PrivacyShieldBannerProps {
+  piiResult: PiiRedactionResult | null;
 }
 
+/**
+ * Returns a semantic icon matching the redacted PII entity category.
+ *
+ * @param type Detected PII category
+ * @returns Decorative icon element
+ */
+function getPiiIcon(type: PIIType): React.ReactNode {
+  switch (type) {
+    case 'UPI':
+      return <CreditCard className="h-3.5 w-3.5 text-[#492564]" aria-hidden="true" />;
+    case 'PHONE':
+      return <Smartphone className="h-3.5 w-3.5 text-[#492564]" aria-hidden="true" />;
+    case 'EMAIL':
+      return <AtSign className="h-3.5 w-3.5 text-[#492564]" aria-hidden="true" />;
+    case 'UTR':
+    case 'BANK':
+      return <Building className="h-3.5 w-3.5 text-[#492564]" aria-hidden="true" />;
+    default:
+      return <Lock className="h-3.5 w-3.5 text-[#492564]" aria-hidden="true" />;
+  }
+}
+
+/**
+ * Compact, accessible privacy status strip with aria-live="polite" announcements
+ * and an on-demand local token inspector matching the plum frosted-glass theme.
+ *
+ * @param props PrivacyShieldBannerProps
+ * @returns Accessible privacy status bar and optional inspection dialog
+ */
 export const PrivacyShieldBanner: React.FC<PrivacyShieldBannerProps> = ({ piiResult }) => {
   const [isModalOpen, setIsModalOpen] = useState(false);
 
+  useEffect(() => {
+    if (!isModalOpen) return;
+    const handleKeyDown = (event: KeyboardEvent): void => {
+      if (event.key === 'Escape') {
+        setIsModalOpen(false);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [isModalOpen]);
+
   if (!piiResult || piiResult.totalDetected === 0) {
     return (
-      <aside
-        aria-label="Privacy Shield Status"
-        className="flex items-center justify-between rounded-xl border border-slate-200 bg-slate-50/70 p-3 text-xs text-slate-600 dark:border-slate-800 dark:bg-slate-900/40 dark:text-slate-400"
+      <div
+        role="status"
+        aria-live="polite"
+        className="flex items-center justify-between gap-2 rounded-2xl border border-[#cfc6ca]/50 bg-[#f7f4ef]/75 px-3.5 py-2 text-[11px] text-[#675c68]"
       >
-        <div className="flex items-center space-x-2">
-          <ShieldCheck className="h-4 w-4 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
-          <span>
-            <strong className="font-semibold text-slate-800 dark:text-slate-200">
-              Stage 1 Privacy Shield Active:
-            </strong>{' '}
-            No raw UPI handles, phone numbers, or bank identifiers detected in current input.
+        <div className="flex items-center space-x-2 min-w-0">
+          <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-[#492564]" aria-hidden="true" />
+          <span className="truncate font-medium">
+            Local privacy filter ready — UPI IDs, phone numbers, and bank refs stay in your browser.
           </span>
         </div>
-        <span className="hidden font-mono text-[11px] text-slate-400 sm:inline">
-          Zero-Wire Transmission Principle
-        </span>
-      </aside>
+      </div>
     );
   }
 
-  const getPiiIcon = (type: PIIType) => {
-    switch (type) {
-      case 'UPI':
-        return <CreditCard className="h-3.5 w-3.5 text-purple-600" aria-hidden="true" />;
-      case 'PHONE':
-        return <Smartphone className="h-3.5 w-3.5 text-blue-600" aria-hidden="true" />;
-      case 'EMAIL':
-        return <AtSign className="h-3.5 w-3.5 text-amber-600" aria-hidden="true" />;
-      case 'UTR':
-      case 'BANK':
-        return <Building className="h-3.5 w-3.5 text-emerald-600" aria-hidden="true" />;
-      default:
-        return <Lock className="h-3.5 w-3.5 text-slate-600" aria-hidden="true" />;
-    }
-  };
-
   return (
     <>
-      <section
-        role="region"
-        aria-label="Local Privacy Shield Audit Banner"
-        className="relative overflow-hidden rounded-xl border border-emerald-300 bg-gradient-to-r from-emerald-50 via-teal-50 to-emerald-50/70 p-3.5 shadow-sm dark:border-emerald-800/80 dark:from-emerald-950/40 dark:via-teal-950/30 dark:to-emerald-950/20"
+      <div
+        role="status"
+        aria-live="polite"
+        aria-label="Local privacy protection summary"
+        className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between rounded-2xl border border-[#492564]/20 bg-[#492564]/6 px-3.5 py-2.5 text-xs text-[#39313c]"
       >
-        <div className="flex flex-col space-y-2 sm:flex-row sm:items-center sm:justify-between sm:space-y-0">
-          {/* Left summary */}
-          <div className="flex items-start space-x-2.5">
-            <div className="mt-0.5 flex h-6 w-6 flex-shrink-0 items-center justify-center rounded-full bg-emerald-600 text-white shadow-xs">
-              <ShieldCheck className="h-4 w-4" aria-hidden="true" />
-            </div>
-            <div>
-              <div className="flex items-center space-x-2">
-                <span className="text-xs font-bold uppercase tracking-wider text-emerald-800 dark:text-emerald-300">
-                  Zero-Leak PII Firewall Guard
-                </span>
-                <span className="rounded-md bg-emerald-200/80 px-1.5 py-0.2 text-[10px] font-mono font-medium text-emerald-900 dark:bg-emerald-900 dark:text-emerald-200">
-                  {piiResult.redactedInMs}ms local latency
-                </span>
-              </div>
-              <p className="mt-0.5 text-xs text-slate-700 dark:text-slate-300">
-                <strong className="font-semibold text-emerald-950 dark:text-emerald-100">
-                  {piiResult.totalDetected} sensitive entities intercepted & masked locally
-                </strong>{' '}
-                before any network transmission.
-              </p>
-            </div>
-          </div>
-
-          {/* Right badges & inspect action */}
-          <div className="flex flex-wrap items-center gap-1.5 pt-1 sm:pt-0">
-            {piiResult.detectionCounts.UPI > 0 && (
-              <span className="inline-flex items-center space-x-1 rounded-md bg-purple-100 px-2 py-0.5 text-xs font-medium text-purple-800 dark:bg-purple-950/60 dark:text-purple-300">
-                <CreditCard className="h-3 w-3" aria-hidden="true" />
-                <span>{piiResult.detectionCounts.UPI} UPIs</span>
-              </span>
-            )}
-            {piiResult.detectionCounts.PHONE > 0 && (
-              <span className="inline-flex items-center space-x-1 rounded-md bg-blue-100 px-2 py-0.5 text-xs font-medium text-blue-800 dark:bg-blue-950/60 dark:text-blue-300">
-                <Smartphone className="h-3 w-3" aria-hidden="true" />
-                <span>{piiResult.detectionCounts.PHONE} Phones</span>
-              </span>
-            )}
-            {(piiResult.detectionCounts.UTR > 0 || piiResult.detectionCounts.BANK > 0) && (
-              <span className="inline-flex items-center space-x-1 rounded-md bg-emerald-100 px-2 py-0.5 text-xs font-medium text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300">
-                <Building className="h-3 w-3" aria-hidden="true" />
-                <span>
-                  {piiResult.detectionCounts.UTR + piiResult.detectionCounts.BANK} Bank/UTRs
-                </span>
-              </span>
-            )}
-            {piiResult.detectionCounts.EMAIL > 0 && (
-              <span className="inline-flex items-center space-x-1 rounded-md bg-amber-100 px-2 py-0.5 text-xs font-medium text-amber-800 dark:bg-amber-950/60 dark:text-amber-300">
-                <AtSign className="h-3 w-3" aria-hidden="true" />
-                <span>{piiResult.detectionCounts.EMAIL} Emails</span>
-              </span>
-            )}
-
-            <button
-              type="button"
-              onClick={() => setIsModalOpen(true)}
-              className="inline-flex items-center space-x-1 rounded-lg border border-emerald-400/80 bg-white px-2.5 py-1 text-xs font-medium text-emerald-800 shadow-xs transition hover:bg-emerald-50 focus:outline-none focus:ring-2 focus:ring-emerald-500 dark:border-emerald-700 dark:bg-slate-900 dark:text-emerald-300 dark:hover:bg-slate-800"
-              aria-label="Inspect locally redacted PII tokens"
-            >
-              <Eye className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>Inspect Tokens</span>
-            </button>
-          </div>
+        <div className="flex items-center space-x-2 min-w-0">
+          <ShieldCheck className="h-4 w-4 shrink-0 text-[#492564]" aria-hidden="true" />
+          <span className="font-medium truncate">
+            Protected <strong className="font-bold text-[#492564]">{piiResult.totalDetected}</strong>{' '}
+            personal detail{piiResult.totalDetected === 1 ? '' : 's'} locally before processing.
+          </span>
         </div>
-      </section>
 
-      {/* Audit Modal */}
+        <button
+          type="button"
+          onClick={() => setIsModalOpen(true)}
+          aria-label="Inspect locally masked personal details"
+          className="btn-secondary shrink-0 inline-flex items-center justify-center space-x-1.5 rounded-xl px-3 py-1.5 text-[11px] font-bold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#492564] focus-visible:ring-offset-2"
+        >
+          <Eye className="h-3.5 w-3.5 text-[#492564]" aria-hidden="true" />
+          <span>View Masked ({piiResult.totalDetected})</span>
+        </button>
+      </div>
+
       {isModalOpen && (
         <div
           role="dialog"
           aria-modal="true"
           aria-labelledby="pii-audit-title"
-          className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-slate-900/60 p-4 backdrop-blur-xs"
+          className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-[#39313c]/60 p-4 backdrop-blur-xs"
           onClick={() => setIsModalOpen(false)}
         >
           <div
-            className="w-full max-w-lg rounded-2xl border border-slate-200 bg-white p-5 shadow-2xl dark:border-slate-800 dark:bg-slate-900"
+            className="w-full max-w-lg rounded-3xl border border-[#cfc6ca] bg-white p-5 sm:p-6 shadow-[0_16px_40px_rgba(57,49,60,0.25)]"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="flex items-center justify-between border-b border-slate-100 pb-3 dark:border-slate-800">
+            <div className="flex items-center justify-between border-b border-[#e3dcd4] pb-3">
               <div className="flex items-center space-x-2">
-                <ShieldAlert className="h-5 w-5 text-emerald-600" aria-hidden="true" />
-                <h3 id="pii-audit-title" className="text-base font-bold text-slate-900 dark:text-white">
-                  Local PII Redaction Audit Ledger
+                <ShieldCheck className="h-5 w-5 text-[#492564]" aria-hidden="true" />
+                <h3 id="pii-audit-title" className="text-sm font-extrabold text-[#39313c]">
+                  Locally Masked Details
                 </h3>
               </div>
               <button
                 type="button"
                 onClick={() => setIsModalOpen(false)}
-                className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-600 dark:hover:bg-slate-800 dark:hover:text-slate-300"
-                aria-label="Close PII audit dialog"
+                className="rounded-xl p-1.5 text-[#675c68] hover:bg-[#e3dcd4] transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#492564]"
+                aria-label="Close masked details dialog"
               >
-                <X className="h-5 w-5" aria-hidden="true" />
+                <X className="h-4 w-4" aria-hidden="true" />
               </button>
             </div>
 
-            <p className="mt-3 text-xs text-slate-600 dark:text-slate-400">
-              The items below were detected on the client device. Reversible cryptographic tokens were substituted so that{' '}
-              <strong className="text-slate-900 dark:text-slate-200">zero raw financial or contact credentials</strong>{' '}
-              ever traveled over HTTP or entered third-party AI training corpuses.
+            <p className="mt-3 text-xs text-[#675c68]">
+              These identifiers were replaced with temporary local tokens in browser memory so raw
+              UPI handles, phone numbers, and account numbers never leave your device.
             </p>
 
-            <div className="mt-4 max-h-64 space-y-2 overflow-y-auto pr-1">
-              {piiResult.tokens.map((item, i) => (
-                <div
-                  key={`${item.token}-${i}`}
-                  className="flex items-center justify-between rounded-lg border border-slate-200 bg-slate-50 p-2.5 text-xs dark:border-slate-800 dark:bg-slate-950/60"
+            <ul className="mt-4 max-h-60 space-y-2 overflow-y-auto pr-1">
+              {piiResult.tokens.map((item, idx) => (
+                <li
+                  key={`${item.token}-${idx}`}
+                  className="flex items-center justify-between gap-2 rounded-xl border border-[#cfc6ca]/60 bg-[#f7f4ef]/80 px-3 py-2 text-xs"
                 >
-                  <div className="flex items-center space-x-2">
+                  <div className="flex items-center space-x-2 min-w-0">
                     {getPiiIcon(item.type)}
-                    <div>
-                      <span className="font-mono font-bold text-emerald-700 dark:text-emerald-400">
-                        {item.token}
-                      </span>
-                      <span className="ml-2 rounded-sm bg-slate-200 px-1 py-0.2 text-[10px] text-slate-700 dark:bg-slate-800 dark:text-slate-300">
-                        {item.type}
-                      </span>
-                    </div>
-                  </div>
-                  <div className="text-right">
-                    <span className="font-mono text-slate-500 dark:text-slate-400">
-                      {item.original}
+                    <span className="font-mono font-bold text-[#492564]">{item.token}</span>
+                    <span className="rounded-md bg-[#e3dcd4] px-1.5 py-0.5 text-[10px] font-bold text-[#39313c]">
+                      {item.type}
                     </span>
                   </div>
-                </div>
+                  <span className="font-mono text-[11px] text-[#675c68] truncate max-w-[180px]">
+                    {item.original}
+                  </span>
+                </li>
               ))}
-            </div>
+            </ul>
 
-            <div className="mt-5 flex items-center justify-between border-t border-slate-100 pt-3 dark:border-slate-800">
-              <span className="text-[11px] text-slate-500 dark:text-slate-400">
-                Encrypted in Browser RAM • Zero Persistence
-              </span>
+            <div className="mt-5 flex justify-end border-t border-[#e3dcd4] pt-3">
               <button
                 type="button"
                 onClick={() => setIsModalOpen(false)}
-                className="rounded-lg bg-slate-900 px-3.5 py-1.5 text-xs font-semibold text-white transition hover:bg-slate-800 dark:bg-emerald-600 dark:hover:bg-emerald-500"
+                className="btn-plum rounded-xl px-4 py-2 text-xs font-bold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#492564] focus-visible:ring-offset-2"
               >
                 Done
               </button>

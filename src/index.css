@@ -9,6 +9,16 @@
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
   }
+
+  /* WCAG 2.1 AA visible keyboard focus ring across all interactive elements */
+  a:focus-visible,
+  button:focus-visible,
+  input:focus-visible,
+  select:focus-visible,
+  textarea:focus-visible {
+    outline: 2px solid #492564;
+    outline-offset: 2px;
+  }
 }
 
 /* Translucent frosted glass card theme */

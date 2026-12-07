@@ -275,7 +275,7 @@ export function simplifySettlementGraph(
       const encodedName = encodeURIComponent(maxCreditor.name);
       const note = encodeURIComponent(`SplitFair settlement to ${maxCreditor.name}`);
       const upiLink = upiId
-        ? `upi://pay?pa=${upiId}&pn=${encodedName}&am=${settleAmount.toFixed(2)}&cu=INR&tn=${note}`
+        ? `upi://pay?pa=${encodeURIComponent(upiId)}&pn=${encodedName}&am=${settleAmount.toFixed(2)}&cu=INR&tn=${note}`
         : undefined;
 
       transfers.push({

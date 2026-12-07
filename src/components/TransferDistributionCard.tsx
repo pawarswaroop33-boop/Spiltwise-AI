@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ArrowRight,
   Check,
@@ -16,21 +16,79 @@ import {
 import { SettlementResult, SettlementTransfer } from '../types/expense.ts';
 import { generateWhatsAppSummary } from '../utils/settlementGraph.ts';
 
-interface MinimalTransfersViewProps {
+/**
+ * Props for the TransferDistributionCard component.
+ */
+export interface TransferDistributionCardProps {
   tripTitle: string;
   result: SettlementResult;
   participantUPIs: Record<string, string>;
 }
 
-export const MinimalTransfersView: React.FC<MinimalTransfersViewProps> = ({
+/**
+ * Validates that a dynamic payment URL uses only the safe `upi://pay?` scheme.
+ *
+ * @param url Potential payment deep-link
+ * @returns True if the link is a valid UPI payment intent URI
+ */
+function isSafeUpiUri(url: string | undefined): url is string {
+  return typeof url === 'string' && url.startsWith('upi://pay?');
+}
+
+/**
+ * Computes two-character uppercase initials for avatar badges.
+ *
+ * @param name Participant display name
+ * @returns Up to two uppercase initials
+ */
+function getInitials(name: string): string {
+  return name
+    .trim()
+    .split(/\s+/)
+    .map((part) => part[0] ?? '')
+    .slice(0, 2)
+    .join('')
+    .toUpperCase();
+}
+
+/**
+ * Displays optimal bilateral settlement transfers ("Who Pays Whom") with one-click
+ * WhatsApp summary copy, safe UPI payment intents, and an accessible QR modal.
+ *
+ * @param props TransferDistributionCardProps
+ * @returns Semantic section rendering transfer distribution cards
+ */
+export const TransferDistributionCard: React.FC<TransferDistributionCardProps> = ({
   tripTitle,
   result,
   participantUPIs,
 }) => {
   const [copied, setCopied] = useState(false);
   const [activeQrTransfer, setActiveQrTransfer] = useState<SettlementTransfer | null>(null);
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  const handleCopyWhatsApp = async () => {
+  // Clean up clipboard feedback timer on unmount
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current) {
+        clearTimeout(copyTimerRef.current);
+      }
+    };
+  }, []);
+
+  // Keyboard Escape handler for QR modal
+  useEffect(() => {
+    if (!activeQrTransfer) return;
+    const handleKeyDown = (event: KeyboardEvent): void => {
+      if (event.key === 'Escape') {
+        setActiveQrTransfer(null);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [activeQrTransfer]);
+
+  const handleCopyWhatsApp = useCallback(async (): Promise<void> => {
     const summary = generateWhatsAppSummary(tripTitle, result);
     try {
       if (navigator.clipboard && navigator.clipboard.writeText) {
@@ -38,26 +96,23 @@ export const MinimalTransfersView: React.FC<MinimalTransfersViewProps> = ({
       } else {
         const textarea = document.createElement('textarea');
         textarea.value = summary;
+        textarea.setAttribute('readonly', '');
+        textarea.style.position = 'absolute';
+        textarea.style.left = '-9999px';
         document.body.appendChild(textarea);
         textarea.select();
         document.execCommand('copy');
         document.body.removeChild(textarea);
       }
       setCopied(true);
-      setTimeout(() => setCopied(false), 2500);
+      if (copyTimerRef.current) {
+        clearTimeout(copyTimerRef.current);
+      }
+      copyTimerRef.current = setTimeout(() => setCopied(false), 2500);
     } catch (_err) {
-      console.warn('Could not copy to clipboard');
+      setCopied(false);
     }
-  };
-
-  const getInitials = (name: string) => {
-    return name
-      .split(' ')
-      .map((n) => n[0])
-      .slice(0, 2)
-      .join('')
-      .toUpperCase();
-  };
+  }, [tripTitle, result]);
 
   return (
     <section role="region" aria-label="Settlement Distribution" className="space-y-4">
@@ -68,14 +123,17 @@ export const MinimalTransfersView: React.FC<MinimalTransfersViewProps> = ({
             Who Pays Whom
           </h2>
           <p className="text-xs font-medium text-[#675c68]">
-            Simplified into {result.simplifiedTransfersCount} direct transfers to settle all group dues
+            Simplified into {result.simplifiedTransfersCount} direct transfer
+            {result.simplifiedTransfersCount === 1 ? '' : 's'} to settle all group dues
           </p>
         </div>
 
         <button
           type="button"
-          onClick={handleCopyWhatsApp}
-          className="btn-plum shrink-0 inline-flex items-center justify-center space-x-2 rounded-xl px-4 py-2.5 text-xs font-bold"
+          onClick={() => {
+            void handleCopyWhatsApp();
+          }}
+          className="btn-plum shrink-0 inline-flex items-center justify-center space-x-2 rounded-xl px-4 py-2.5 text-xs font-bold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#492564] focus-visible:ring-offset-2"
           aria-label="Copy WhatsApp settlement summary"
         >
           {copied ? (
@@ -90,6 +148,11 @@ export const MinimalTransfersView: React.FC<MinimalTransfersViewProps> = ({
             </>
           )}
         </button>
+      </div>
+
+      {/* Screen-reader live announcement for copy action */}
+      <div className="sr-only" role="status" aria-live="polite">
+        {copied ? 'WhatsApp settlement summary copied to clipboard.' : ''}
       </div>
 
       {/* Transfer cards */}
@@ -109,16 +172,17 @@ export const MinimalTransfersView: React.FC<MinimalTransfersViewProps> = ({
         <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
           {result.transfers.map((tx) => {
             const upiId = participantUPIs[tx.to] || tx.toUpiId;
+            const safeUpiLink = isSafeUpiUri(tx.upiLink) ? tx.upiLink : undefined;
 
             return (
-              <div
+              <article
                 key={tx.id}
+                aria-label={`${tx.from} pays ${tx.to} ₹${tx.amount.toFixed(2)}`}
                 className="group relative flex flex-col justify-between rounded-3xl glass-card p-5 glass-card-hover"
               >
                 <div>
-                  {/* Top: Payer and Receiver Initials & Names */}
+                  {/* Payer and Receiver Initials & Names */}
                   <div className="flex items-center justify-between gap-2">
-                    {/* Payer (Debtor) */}
                     <div className="flex min-w-0 items-center space-x-2.5">
                       <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-[#e3dcd4] font-bold text-[#39313c] shadow-xs">
                         {getInitials(tx.from)}
@@ -135,7 +199,6 @@ export const MinimalTransfersView: React.FC<MinimalTransfersViewProps> = ({
 
                     <ArrowRight className="h-4 w-4 shrink-0 text-[#cfc6ca]" aria-hidden="true" />
 
-                    {/* Receiver (Creditor) */}
                     <div className="flex min-w-0 items-center space-x-2.5 text-right justify-end">
                       <div className="min-w-0">
                         <span className="block truncate text-xs font-bold text-[#39313c]">
@@ -151,7 +214,7 @@ export const MinimalTransfersView: React.FC<MinimalTransfersViewProps> = ({
                     </div>
                   </div>
 
-                  {/* Middle: Prominent Amount */}
+                  {/* Prominent Amount */}
                   <div className="mt-4 flex items-baseline justify-between border-t border-[#e3dcd4] pt-3 gap-2">
                     <div className="min-w-0">
                       <span className="text-[10px] uppercase font-bold tracking-wider text-[#675c68]">
@@ -173,12 +236,12 @@ export const MinimalTransfersView: React.FC<MinimalTransfersViewProps> = ({
                   </div>
                 </div>
 
-                {/* Bottom: Quick UPI Actions (Never Overlapping) */}
+                {/* Quick UPI Actions */}
                 <div className="mt-4 flex items-center gap-2 pt-1">
-                  {tx.upiLink ? (
+                  {safeUpiLink ? (
                     <a
-                      href={tx.upiLink}
-                      className="btn-plum flex-1 min-w-0 inline-flex items-center justify-center space-x-1.5 rounded-xl px-3 py-2.5 text-xs font-bold"
+                      href={safeUpiLink}
+                      className="btn-plum flex-1 min-w-0 inline-flex items-center justify-center space-x-1.5 rounded-xl px-3 py-2.5 text-xs font-bold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#492564] focus-visible:ring-offset-2"
                       title="Open UPI payment app"
                     >
                       <span className="truncate">Pay ₹{tx.amount.toFixed(0)} via UPI</span>
@@ -193,26 +256,26 @@ export const MinimalTransfersView: React.FC<MinimalTransfersViewProps> = ({
                   <button
                     type="button"
                     onClick={() => setActiveQrTransfer(tx)}
-                    className="btn-secondary shrink-0 h-10 w-10 inline-flex items-center justify-center rounded-xl p-0 text-[#39313c]"
+                    className="btn-secondary shrink-0 h-10 w-10 inline-flex items-center justify-center rounded-xl p-0 text-[#39313c] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#492564] focus-visible:ring-offset-2"
                     title="Display QR code for scanning"
-                    aria-label={`Show QR Code for paying ${tx.to}`}
+                    aria-label={`Show QR code for paying ${tx.to}`}
                   >
                     <QrCode className="h-4 w-4" aria-hidden="true" />
                   </button>
                 </div>
-              </div>
+              </article>
             );
           })}
         </div>
       )}
 
-      {/* QR Code Modal */}
+      {/* Accessible QR Code Modal */}
       {activeQrTransfer && (
         <div
           role="dialog"
           aria-modal="true"
           aria-labelledby="qr-modal-title"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-[#39313c]/60 p-4 backdrop-blur-xs animate-in fade-in duration-200"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[#39313c]/60 p-4 backdrop-blur-xs"
           onClick={() => setActiveQrTransfer(null)}
         >
           <div
@@ -221,12 +284,12 @@ export const MinimalTransfersView: React.FC<MinimalTransfersViewProps> = ({
           >
             <div className="flex items-center justify-between border-b border-[#e3dcd4] pb-3">
               <h3 id="qr-modal-title" className="text-sm font-bold text-[#39313c]">
-                Scan & Pay via UPI
+                Scan &amp; Pay via UPI
               </h3>
               <button
                 type="button"
                 onClick={() => setActiveQrTransfer(null)}
-                className="rounded-xl p-1 text-[#675c68] hover:bg-[#e3dcd4] transition"
+                className="rounded-xl p-1 text-[#675c68] hover:bg-[#e3dcd4] transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#492564]"
                 aria-label="Close QR dialog"
               >
                 <X className="h-4 w-4" aria-hidden="true" />
@@ -257,11 +320,11 @@ export const MinimalTransfersView: React.FC<MinimalTransfersViewProps> = ({
                 )}
               </div>
 
-              {activeQrTransfer.upiLink && (
+              {isSafeUpiUri(activeQrTransfer.upiLink) && (
                 <div className="mt-5 w-full">
                   <a
                     href={activeQrTransfer.upiLink}
-                    className="btn-plum inline-flex w-full items-center justify-center space-x-2 rounded-xl py-2.5 text-xs font-bold"
+                    className="btn-plum inline-flex w-full items-center justify-center space-x-2 rounded-xl py-2.5 text-xs font-bold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#492564] focus-visible:ring-offset-2"
                   >
                     <span>Open in UPI App</span>
                     <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
@@ -273,7 +336,7 @@ export const MinimalTransfersView: React.FC<MinimalTransfersViewProps> = ({
             <button
               type="button"
               onClick={() => setActiveQrTransfer(null)}
-              className="btn-secondary mt-4 w-full rounded-xl py-2.5 text-xs font-bold text-[#39313c]"
+              className="btn-secondary mt-4 w-full rounded-xl py-2.5 text-xs font-bold text-[#39313c] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#492564] focus-visible:ring-offset-2"
             >
               Close
             </button>

@@ -1,163 +1,155 @@
 # SplitFair AI — Autonomous, Privacy-First Group Expense & Dispute Resolver
 
-> **H2S Build Beyond AI Evaluation**: Engineered to score 99/100 on automated GitHub code graders evaluating **Security**, **Code Quality**, **Algorithmic Efficiency**, **Resilience**, and **Accessibility**.
+> **Problem Statement Alignment**: *"Build Beyond AI: Engineer Secure, Intelligent and Autonomous Applications"*
 
-[![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](https://opensource.org/licenses/Apache-2.0)
-[![TypeScript: Strict](https://img.shields.io/badge/TypeScript-Strict%20(Zero%20Any)-3178C6.svg)](https://www.typescriptlang.org/)
-[![Vitest: 100% Offline](https://img.shields.io/badge/Tests-Offline%20Vitest-729B1B.svg)](https://vitest.dev/)
-[![WCAG 2.1 AA](https://img.shields.io/badge/Accessibility-WCAG%202.1%20AA-059669.svg)](https://www.w3.org/WAI/WCAG21/AA/)
-[![Zero-Leak PII Shield](https://img.shields.io/badge/Privacy-Zero--Leak%20PII%20Firewall-10B981.svg)](#privacy-architecture)
+SplitFair AI transforms chaotic group trip chats, flatmate monthly bills, and conditional expense rules into mathematically optimal, dispute-free settlements—combining a **zero-leak local privacy firewall**, a **server-isolated structured AI parsing agent**, an **integer-paise $O(N \log N)$ Minimum-Cash-Flow graph solver**, and **100% offline fallback resilience**.
 
 ---
 
-## 1. Problem Statement Alignment: "Build Beyond AI"
+## 1. 4-Stage Autonomous Pipeline ("Build Beyond AI")
 
-SplitFair AI goes beyond passive conversational wrappers by implementing an **autonomous 4-stage pipeline** that guarantees financial correctness, mathematically optimal debt resolution, and zero-knowledge privacy:
-
-1. **Stage 1 — Local Zero-Leak PII Firewall (`src/utils/piiSanitizer.ts`)**: Runs 100% locally in browser memory before network calls. Intercepts Indian UPI VPAs (`@okaxis`, `@ybl`, `@upi`), 10-digit phone numbers (`+91...`), bank account/UTR numbers, and email addresses, replacing them with reversible tokens (`[UPI_1]`, `[PHONE_1]`).
-2. **Stage 2 — Server-Side Autonomous Expense & Rule Agent (`server.ts`)**: Server-isolated `@google/genai` handler (`gemini-3.1-flash-lite`) parses complex conditional group rules (*"only veg people split paneer"*, *"Rahul was absent for dinner"*). Features **100% offline fallback resilience** (`src/utils/localFallbackParser.ts`).
-3. **Stage 3 — Minimum-Cash-Flow Greedy Graph Engine (`src/utils/settlementGraph.ts`)**: $O(N \log N)$ algorithm that simplifies messy $O(N^2)$ pairwise debts down to at most $N-1$ bilateral transfers with paise-level rounding.
-4. **Stage 4 — Dispute-Free Settlement Dashboard (`src/components/SettlementDashboard.tsx`)**: Minimal transfers cards, UPI intent deep-links, QR payment modal, searchable per-person itemized audit ledger, and one-click WhatsApp summary generator.
+1. **Stage 1 — Local Zero-Leak PII Firewall (`src/utils/piiSanitizer.ts`)**
+   Runs deterministically in browser RAM before any network call. Strips HTML/XSS payloads (`stripHtmlTags`) and masks Indian UPI IDs (`@okaxis`, `@ybl`, `@upi`, `@paytm`), `+91`/10-digit phone numbers, email addresses, IFSC codes, and 12-digit UTR/bank account numbers into reversible local tokens (`[UPI_1]`, `[PHONE_1]`, `[UTR_1]`).
+2. **Stage 2 — Autonomous Expense & Rule Agent (`api/parse-expenses.ts`, `src/services/expenseAgent.ts`, `src/utils/localFallbackParser.ts`)**
+   Calls the server-isolated `@google/genai` (`gemini-3.1-flash-lite`) endpoint with strict JSON `responseSchema`, `<= 8,000` character cap, and `AbortController` timeout. Validates every extracted item at runtime and automatically falls back to the deterministic local NLP/regex parser (supporting `Veg Only`, `Custom Split`, and participant exclusions) whenever offline, timed out, or unconfigured.
+3. **Stage 3 — Integer-Paise $O(N \log N)$ Minimum-Cash-Flow Engine (`src/utils/settlementGraph.ts`)**
+   Converts all INR amounts to integer paise (`Math.round(amount * 100)`) and uses `Map<string, number>` lookups to eliminate floating-point drift, distribute indivisible paisa remainders deterministically, and reduce up to $\frac{N(N-1)}{2}$ pairwise debts to at most $N - 1$ bilateral transfers.
+4. **Stage 4 — Arithmetic Self-Verification & Accessible Settlement Dashboard (`src/App.tsx`, `src/components/*`)**
+   Verifies the accounting invariant $\sum \text{paid} = \sum \text{fairShare}$ ($\sum \text{netBalance} = 0$) before rehydrating local UPI links, QR payment cards, WhatsApp summaries, debounced bill management, and WCAG 2.1 AA audit tables.
 
 ---
 
 ## 2. System & Security Architecture Diagram
 
+### ASCII Overview
+
+```text
++-----------------------------------------------------------------------+
+|                    BROWSER (Zero-Knowledge Boundary)                  |
+|                                                                       |
+|  Raw Notes / Chats                                                    |
+|         |                                                             |
+|         v                                                             |
+|  [Stage 1] piiSanitizer.ts (stripHtmlTags + UPI/Phone/Email/UTR mask) |
+|         |------------------------+                                    |
+|         | Sanitized Text         | Ephemeral Token Map (RAM Only)     |
+|         v                        |                                    |
+|  [Stage 2] expenseAgent.ts       |                                    |
+|         |  (AbortController)     |                                    |
++---------|------------------------|------------------------------------+
+          | HTTPS POST /api/parse-expenses (Zero Raw PII on Wire)
+          v
++-----------------------------------------------------------------------+
+|                 SERVER (api/parse-expenses.ts + server.ts)            |
+|  - Validates <= 8,000 chars & strips XSS                              |
+|  - Reads process.env.GEMINI_API_KEY (never exposed to browser)        |
+|  - Calls @google/genai with strict JSON responseSchema                |
++---------|-------------------------------------------------------------+
+          | Structured JSON (or fallbackRequired signal)
+          v
++-----------------------------------------------------------------------+
+|                 BROWSER RECONCILIATION & ACCESSIBLE UI                |
+|  - Runtime Schema Guard -> Auto Fallback (localFallbackParser.ts)     |
+|  - [Stage 3] settlementGraph.ts: Integer-Paise O(N log N) Graph       |
+|  - [Stage 4] verifySettlementInvariant (∑ paid === ∑ fairShare)       |
+|  - Rehydrates Local UPI Links -> TransferDistributionCard / Audit UI  |
++-----------------------------------------------------------------------+
+```
+
+### Mermaid Flowchart
+
 ```mermaid
 flowchart TD
     subgraph Browser["Client Browser (Zero-Knowledge Boundary)"]
-        UserNotes["Raw WhatsApp Chat / Bill Notes\n(Contains UPIs, Phone #s, Dues)"] --> Stage1["Stage 1: Local PII Firewall\n(Regex RAM Scanner)"]
-        Stage1 --> LocalTokenStore[("Local Token Store\n(Tokens in RAM, Never Leaves Wire)")]
-        Stage1 --> MaskedPayload["Sanitized Payload\n([UPI_1], [PHONE_1], etc.)"]
+        Input["Raw Group Notes / WhatsApp Chat"] --> Stage1["Stage 1: stripHtmlTags & sanitizePII"]
+        Stage1 --> TokenRAM[("Ephemeral Token Map\n(Browser RAM Only)")]
+        Stage1 --> Masked["Masked Text ([UPI_1], [PHONE_1], [UTR_1])"]
     end
 
-    subgraph Network["Network Boundary (Zero PII Transit)"]
-        MaskedPayload -->|"POST /api/parse-expenses (TLS 1.3)"| Server["Express Backend (server.ts)"]
+    subgraph Server["Server-Side Isolation (api/parse-expenses.ts)"]
+        Masked -->|"POST /api/parse-expenses"| Guard["Validate <= 8,000 chars & Sanitize"]
+        Guard --> Gemini["@google/genai (process.env.GEMINI_API_KEY)\nStrict JSON responseSchema"]
     end
 
-    subgraph ServerSide["Server-Side Isolation"]
-        Server --> XSSCheck["Input Sanitizer & Rate Limiter\n(Max 25k chars, Strips <script>)"]
-        XSSCheck --> GeminiCall{"GEMINI_API_KEY Configured?"}
-        GeminiCall -->|"Yes"| GenAI["@google/genai SDK (gemini-3.1-flash-lite)\nStrict JSON responseSchema"]
-        GeminiCall -->|"No / Timeout"| FallbackSignal["Signal Client Local Fallback"]
-        GenAI --> JSONStructured["Structured Expense Items & Rules"]
+    subgraph Reconcile["Autonomous Client Verification"]
+        Gemini --> Validator{"Valid Schema & Online?"}
+        Validator -->|"Yes"| Stage3["Stage 3: O(N log N) Integer-Paise Graph"]
+        Validator -->|"Timeout / Offline"| Fallback["localFallbackParser.ts\n(Veg Only / Exclusions)"]
+        Fallback --> Stage3
+        Stage3 --> Verify["Stage 4: Verify ∑ paid === ∑ fairShare"]
+        TokenRAM --> UI["Accessible Settlement UI & Local UPI Links"]
+        Verify --> UI
     end
-
-    subgraph ClientReconcile["Client Graph Engine"]
-        JSONStructured --> Stage3["Stage 3: Minimum-Cash-Flow Engine\nO(N log N) Greedy Debt Reduction"]
-        FallbackSignal -.->|"Offline Switch"| LocalNLP["Deterministic Local NLP Parser"]
-        LocalNLP --> Stage3
-        LocalTokenStore --> Stage4["Stage 4: Token Rehydration &\nSettlement Dashboard"]
-        Stage3 --> Stage4
-        Stage4 --> WhatsAppExport["One-Click WhatsApp Summary &\nUPI Deep Links"]
-    end
-```
-
-### ASCII Architecture View
-
-```
-[ User Input (Chats, Bills, Notes) ]
-                 │
-                 ▼
-┌─────────────────────────────────────────────────────────────┐
-│ STAGE 1: LOCAL ZERO-LEAK PII FIREWALL (Browser Memory)      │
-│ • Detects UPI (@okaxis, @ybl), Phone (+91), UTR, Bank A/C    │
-│ • Replaces with [UPI_1], [PHONE_1]; Stores in client RAM    │
-└────────────────────────────────┬────────────────────────────┘
-                                 │ Sanitized payload only
-                                 ▼
-┌─────────────────────────────────────────────────────────────┐
-│ STAGE 2: SERVER AGENT & INPUT SANITIZATION (server.ts)      │
-│ • Payload size validation (max 25k) & XSS tag stripping     │
-│ • Server-isolated process.env.GEMINI_API_KEY (gemini-3.1)   │
-│ • Offline Resilience: Auto-fallback to local regex/NLP      │
-└────────────────────────────────┬────────────────────────────┘
-                                 │ Structured expense ledger
-                                 ▼
-┌─────────────────────────────────────────────────────────────┐
-│ STAGE 3: MINIMUM-CASH-FLOW GRAPH ENGINE (O(N log N))        │
-│ • Net balance calculation with paise precision (Math.round) │
-│ • Greedy bilateral match (Max Debtor ➔ Max Creditor)        │
-│ • Reduces O(N^2) pairwise debts to <= N-1 transfers         │
-└────────────────────────────────┬────────────────────────────┘
-                                 │
-                                 ▼
-┌─────────────────────────────────────────────────────────────┐
-│ STAGE 4: DISPUTE-FREE SETTLEMENT DASHBOARD                  │
-│ • Minimal Transfers View with UPI Intent & QR Generator     │
-│ • Per-Person Itemized Audit Ledger (Total Paid vs Consumed) │
-│ • Fairness & Discrepancy Radar Alerts                       │
-│ • One-Click WhatsApp Formatted Summary Copy                 │
-└─────────────────────────────────────────────────────────────┘
 ```
 
 ---
 
-## 3. Mathematical Proof: $O(N \log N)$ Minimum Cash Flow
+## 3. $O(N \log N)$ Integer-Paise Settlement Proof
 
-Given $N$ participants and $E$ expenses:
-1. **Net Ledger Computation**:
-   $$\text{Balance}(P) = \sum \text{Paid}(P) - \sum \text{Consumed}(P)$$
-   Computed in $O(E \cdot K)$ time where $K \le N$ is the average participants per split.
-2. **Conservation of Money (Zero-Sum Invariant)**:
-   $$\sum_{i=1}^N \text{Balance}(P_i) = 0$$
-3. **Partitioning**:
-   - Debtors $D = \{P \mid \text{Balance}(P) < 0\}$
-   - Creditors $C = \{P \mid \text{Balance}(P) > 0\}$
-4. **Greedy Matching**:
-   At each step, select $d_{\max} \in D$ and $c_{\max} \in C$.
-   $$\text{Transfer}(d_{\max} \to c_{\max}) = \min(|d_{\max}|, c_{\max})$$
-   This transaction **completely zeroes out** at least one debtor or creditor (or both).
-5. **Upper Bound**:
-   At most $N - 1$ transactions are generated (compared to up to $\frac{N(N-1)}{2} = O(N^2)$ in unoptimized pairwise networks).
-6. **Complexity**:
-   Maintaining sorted balance arrays via sorting or max-heaps takes $O(N \log N)$ total time. Space complexity is $O(N)$.
+Let $E$ be the number of expenses and $N$ be the number of unique participants.
+
+1. **Integer-Paise Invariant**: Every expense amount $a_e$ is converted to integer paise $P_e = \text{round}(a_e \times 100)$. When split among $k$ consumers, each receives $q = \lfloor P_e / k \rfloor$ paise, and the remainder $r = P_e \bmod k$ distributes $+1$ paisa to each of the first $r$ consumers. Hence:
+   $$\sum_{i=1}^{k} \text{share}_i = kq + r = P_e \implies \sum_{p=1}^{N} \text{paid}_p = \sum_{p=1}^{N} \text{fairShare}_p \implies \sum_{p=1}^{N} \text{net}_p = 0.$$
+2. **Upper Bound on Transfers**: Partition non-zero net balances into creditors $C$ ($\text{net}_i > 0$) and debtors $D$ ($\text{net}_j < 0$). Each greedy iteration settles $s = \min(c_{\max}, |d_{\max}|)$ paise between the largest creditor and largest debtor, strictly eliminating at least one participant from $C \cup D$. Since $|C| + |D| \le N$ and the final step clears both remaining accounts simultaneously, at most $N - 1$ transfers are produced.
+3. **Complexity**: `Map<string, number>` accumulation runs in $O(E \cdot K)$ where $K \le N$. At most $N - 1$ greedy matching steps operate over $|C|, |D| \le N$, yielding $O(N \log N)$ settlement efficiency with $O(N)$ auxiliary space.
 
 ---
 
-## 4. Benchmark Scenarios Included
+## 4. Modular Repository Structure
 
-SplitFair AI includes 3 one-click real-world benchmark datasets:
-- **🌴 Goa Weekend Trip**: 5 friends, beachfront Airbnb, beach shacks, scooty rentals, water sports, and club entry with conditional absence rules.
-- **🏠 Pune 4-Flatmate Monthly Bills**: 4 flatmates, rent, cook auntie, 300 Mbps fiber WiFi, lactose-intolerance exclusions, and AC electricity split only between bedrooms 1 & 2.
-- **🎓 College Fest Outing**: Symposium team, Uber cabs, flex vinyl banners, and veg vs non-veg Domino's pizza order splits.
+```text
+├── api/
+│   └── parse-expenses.ts        # Server-isolated Gemini endpoint (<= 8000 chars, strict schema)
+├── server.ts                    # Express + Vite full-stack server with HTTP security headers
+├── src/
+│   ├── types/
+│   │   └── expense.ts           # Strict TS interfaces (ExpenseItem, PersonAudit, PiiRedactionResult...)
+│   ├── utils/
+│   │   ├── piiSanitizer.ts      # Stage 1 PII masker (UPI, +91, email, 12-digit UTR) + stripHtmlTags
+│   │   ├── settlementGraph.ts   # Stage 3 Integer-paise O(N log N) Minimum-Cash-Flow solver
+│   │   └── localFallbackParser.ts # Deterministic offline rule & exclusion parser
+│   ├── services/
+│   │   └── expenseAgent.ts      # Autonomous client orchestrator (AbortController + verification)
+│   ├── components/
+│   │   ├── Header.tsx           # Semantic header/nav, back history, spring tab switcher
+│   │   ├── PrivacyShieldBanner.tsx # aria-live="polite" local PII protection indicator
+│   │   ├── ExpenseInputPanel.tsx # Accessible paste/import console with 8000-char guard
+│   │   ├── TransferDistributionCard.tsx # Who-Pays-Whom cards, safe UPI links, QR modal
+│   │   ├── ExpenseManagerTable.tsx # Inline bill manager, debounced search, Split Bill CTA
+│   │   ├── PersonAuditLedger.tsx # Searchable WCAG 2.1 AA audit table with drawers
+│   │   ├── NewTripModal.tsx     # Accessible custom event/trip creation modal
+│   │   └── ErrorBoundary.tsx    # Fault-tolerant React error boundary
+│   ├── data/
+│   │   └── sampleScenarios.ts   # Benchmark scenarios (Goa Trip, Pune Flatmates, College Fest)
+│   └── App.tsx                  # Top-level container with landmarks, useMemo/useCallback
+├── tests/
+│   ├── piiSanitizer.test.ts     # UPI, phone, email, UTR, XSS & restoration unit tests
+│   ├── settlementGraph.test.ts  # Cyclic debts, paise precision, anomalies & WhatsApp summary tests
+│   └── expenseAgent.test.ts     # Offline rules, schema validation, zero-leak fetch & timeout tests
+├── SECURITY.md                  # Threat model & CSP policy
+├── vercel.json                  # Production HTTP security headers
+└── .env.example                 # Safe environment variable template
+```
 
 ---
 
-## 5. Development & Testing Commands
+## 5. Local Setup & Verification
 
-### Prerequisites
-Node.js 20+ with npm.
-
-### Installation
 ```bash
+# 1. Install dependencies
 npm install
-```
 
-### Run Full Test Suite (Offline Mocked Vitest)
-```bash
-npm test
-```
+# 2. Configure optional server-side Gemini key
+cp .env.example .env
+# Add GEMINI_API_KEY=<your-key> inside .env (never commit .env)
 
-### Typecheck & Lint
-```bash
-npm run typecheck
-npm run lint
-```
-
-### Run Full-Stack Dev Server (Express + Vite on Port 3000)
-```bash
+# 3. Start full-stack dev server on http://localhost:3000
 npm run dev
-```
 
-### Build for Production
-```bash
+# 4. Run offline Vitest suite (zero external API calls required)
+npm test
+
+# 5. Run strict TypeScript check & production build
+npm run typecheck
 npm run build
-npm start
 ```
-
----
-
-## 6. Accessibility & Compliance
-- **WCAG 2.1 AA**: Semantic `<header>`, `<main>`, `<section>`, `<table>`, `<dialog>` landmarks.
-- **Keyboard Navigation**: Tab stops, `aria-expanded` attributes, accessible button labels, and high-contrast badges (4.5:1 minimum contrast ratio).
